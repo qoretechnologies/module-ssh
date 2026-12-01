@@ -78,14 +78,14 @@ public class SftpServerConnection inherits AbstractSshServerConnection {
             "cls": Class::forName("SftpServerConnection"),
             "options": SharedOptions + {
                 "publication_database": <ConnectionOptionInfo>{
-                    "display_name": "Publication Database",
+                    "display_name": "Publication database",
                     "short_desc": "SQLite file for immutable staged publication",
                     "type": "string",
                     "desc": "Absolute path to a dedicated SQLite database. Enables private `/staging` uploads, "
                         "no-replace rename to `/inbound`, and replay through `list-publications`.",
                 },
                 "backend": <ConnectionOptionInfo>{
-                    "display_name": "Virtual Exchange Backend",
+                    "display_name": "Virtual exchange backend",
                     "short_desc": "Existing virtual exchange backend shared by the server and data provider",
                     "type": "object",
                     "desc": "Optional existing `VirtualSftpExchangeRecordStore` or `VirtualSftpExchange` object. "

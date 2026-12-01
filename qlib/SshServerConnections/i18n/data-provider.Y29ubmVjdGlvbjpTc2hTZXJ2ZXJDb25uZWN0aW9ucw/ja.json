@@ -8,7 +8,7 @@
           "message": "オプションの汎用仮想コマンドバックエンドオブジェクト。`command_callback` が設定されていない場合、接続は`command_backend.handle(hash<SshCommandRequest>)` に委任する型指定コールバックを合成します。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9iYWNrZW5k.display_name": {
-          "source": "Command Backend",
+          "source": "Command backend",
           "message": "コマンドバックエンド"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9iYWNrZW5k.short_desc": {
@@ -20,7 +20,7 @@
           "message": "`Qore::Ssh::SshServerConfig.command_callback` に渡されるコマンドコールバック。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jYWxsYmFjaw.display_name": {
-          "source": "Command Callback",
+          "source": "Command callback",
           "message": "コマンドコールバック"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jYWxsYmFjaw.short_desc": {
@@ -32,7 +32,7 @@
           "message": "`Qore::Ssh::SshServerConfig.command_config` に渡される自由形式のコマンドコールバック設定。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jb25maWc.display_name": {
-          "source": "Command Config",
+          "source": "Command config",
           "message": "コマンド設定"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jb25maWc.short_desc": {
@@ -44,7 +44,7 @@
           "message": "`SshServerAuthProvider::VirtualSshAuthProviderOptions` と互換性のあるグループ化された型指定認証設定。`auth_provider` が設定されていない場合、このハッシュから接続が組み込みの `SshServerAuthProvider::VirtualSshAuthProvider` を合成する。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aA.display_name": {
-          "source": "Auth Options",
+          "source": "Auth options",
           "message": "認証オプション"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aA.short_desc": {
@@ -56,7 +56,7 @@
           "message": "認証交換開始前に `SSH_MSG_USERAUTH_BANNER` を通じてクライアントに送信される事前認証バナー。初期ハンドシェイク中に設定される SSH 識別子 `banner` とは異なる。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9iYW5uZXI.display_name": {
-          "source": "Auth Banner",
+          "source": "Auth banner",
           "message": "認証バナー"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9iYW5uZXI.short_desc": {
@@ -68,7 +68,7 @@
           "message": "`Qore::Ssh::SshServerConfig.auth_callback` に渡される認証コールバック。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jYWxsYmFjaw.display_name": {
-          "source": "Auth Callback",
+          "source": "Auth callback",
           "message": "認証コールバック"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jYWxsYmFjaw.short_desc": {
@@ -80,7 +80,7 @@
           "message": "`Qore::Ssh::SshServerConfig.auth_config` に渡される自由形式の認証コールバック設定。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jb25maWc.display_name": {
-          "source": "Auth Config",
+          "source": "Auth config",
           "message": "認証設定"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jb25maWc.short_desc": {
@@ -92,7 +92,7 @@
           "message": "`Qore::Ssh::SshServerConfig.auth_provider` に渡される認証プロバイダーオブジェクト。このオブジェクトは `authenticate(hash<Qore::Ssh::SshAuthContextInfo>)` を実装し、`hash<Qore::Ssh::SshAuthDecision>` を返す必要がある。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9wcm92aWRlcg.display_name": {
-          "source": "Auth Provider",
+          "source": "Auth provider",
           "message": "認証プロバイダー"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9wcm92aWRlcg.short_desc": {
@@ -104,7 +104,7 @@
           "message": "`Qore::Ssh::SshServerConfig.audit_config` に渡される自由形式の監査コールバック設定。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY29uZmln.display_name": {
-          "source": "Audit Config",
+          "source": "Audit config",
           "message": "監査構成"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY29uZmln.short_desc": {
@@ -116,7 +116,7 @@
           "message": "`Qore::Ssh::SshServerConfig.audit_callback` に渡される監査コールバック。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY2FsbGJhY2s.display_name": {
-          "source": "Audit Callback",
+          "source": "Audit callback",
           "message": "監査コールバック"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY2FsbGJhY2s.short_desc": {
@@ -140,7 +140,7 @@
           "message": "`Qore::Ssh::SshServerConfig.default_command_timeout_ms` に渡されるデフォルトのコマンドタイムアウト"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.ZGVmYXVsdF9jb21tYW5kX3RpbWVvdXRfbXM.display_name": {
-          "source": "Default Command Timeout",
+          "source": "Default command timeout",
           "message": "デフォルトのコマンドタイムアウト"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.ZGVmYXVsdF9jb21tYW5kX3RpbWVvdXRfbXM.short_desc": {
@@ -152,7 +152,7 @@
           "message": "サーバーが不確実なネットワーク上で死んだ接続を検出するために送信するSSHキープアライブプローブ間の間隔（秒）。未設定の場合、`60` にデフォルト値が適用されます。キープアライブプローブを無効にするには、`0` または負の値を設定してください。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.a2VlcGFsaXZlX2ludGVydmFsX3NlY29uZHM.display_name": {
-          "source": "Keepalive Interval",
+          "source": "Keepalive interval",
           "message": "キープアライブ間隔"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.a2VlcGFsaXZlX2ludGVydmFsX3NlY29uZHM.short_desc": {
@@ -164,7 +164,7 @@
           "message": "リスナーに読み込むSSHホスト鍵ファイルのリスト。各ファイルには、libsshがサポートするホストの秘密鍵が含まれている必要があります。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aG9zdF9rZXlz.display_name": {
-          "source": "Host Keys",
+          "source": "Host keys",
           "message": "ホスト鍵"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aG9zdF9rZXlz.short_desc": {
@@ -176,7 +176,7 @@
           "message": "クライアントからの最後のメッセージ受信後、サーバーがセッションを切断するまでの最大アイドル時間（秒単位）。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aWRsZV90aW1lb3V0X3NlY29uZHM.display_name": {
-          "source": "Idle Timeout",
+          "source": "Idle timeout",
           "message": "アイドル タイムアウト"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aWRsZV90aW1lb3V0X3NlY29uZHM.short_desc": {
@@ -188,7 +188,7 @@
           "message": "`Qore::Ssh::SshServerConfig.log_authenticated_sessions` を制御します。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2F1dGhlbnRpY2F0ZWRfc2Vzc2lvbnM.display_name": {
-          "source": "Log Authenticated Sessions",
+          "source": "Log authenticated sessions",
           "message": "認証済みセッションのログ記録"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2F1dGhlbnRpY2F0ZWRfc2Vzc2lvbnM.short_desc": {
@@ -200,7 +200,7 @@
           "message": "`Qore::Ssh::SshServerConfig.log_file_transfers` を制御します。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2ZpbGVfdHJhbnNmZXJz.display_name": {
-          "source": "Log File Transfers",
+          "source": "Log file transfers",
           "message": "ファイル転送のログ"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2ZpbGVfdHJhbnNmZXJz.short_desc": {
@@ -224,7 +224,7 @@
           "message": "タイプ別にグループ化された操作制限。現在は、リスナーごとの同時接続セッション数の決定論的上限として `max_sessions` をサポートしています。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGltaXRz.display_name": {
-          "source": "Operational Limits",
+          "source": "Operational limits",
           "message": "操作制限"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGltaXRz.short_desc": {
@@ -236,7 +236,7 @@
           "message": "リスナーのステータスおよび受け入れられたセッションメタデータに配置する論理的なリスナー名。接続名にデフォルトで設定されます。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGlzdGVuZXJfbmFtZQ.display_name": {
-          "source": "Listener Name",
+          "source": "Listener name",
           "message": "リスナー名"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGlzdGVuZXJfbmFtZQ.short_desc": {
@@ -248,7 +248,7 @@
           "message": "タイプ付きセキュリティオプションのグループ。`allowed_ciphers`、`allowed_kex`、`allowed_macs`、`allowed_hostkey_algorithms`（カンマ区切りのアルゴリズム名）および`allowed_addresses` / `denied_addresses`（CIDRまたは裸のIPアドレスリスト）をサポートします。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Options",
+          "source": "Security options",
           "message": "セキュリティオプション"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VjdXJpdHk.short_desc": {
@@ -260,7 +260,7 @@
           "message": "`Qore::Ssh::SshListenerConfig.server_options` にそのまま渡されるリスナーレベルの自由形式のlibsshサーバーオプション。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmVyX29wdGlvbnM.display_name": {
-          "source": "Listener Server Options",
+          "source": "Listener server options",
           "message": "リスナーサーバーオプション"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmVyX29wdGlvbnM.short_desc": {
@@ -272,7 +272,7 @@
           "message": "グループ化された型指定サービス制御。現在は `enabled_auth_methods`、`allow_command_service`、および `allow_sftp_service` をサポートしています。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmljZXM.display_name": {
-          "source": "Service Controls",
+          "source": "Service controls",
           "message": "サービス制御"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmljZXM.short_desc": {
@@ -284,7 +284,7 @@
           "message": "`Qore::Ssh::SshServerConfig.sftp_config` に渡される自由形式のSFTPコールバックおよびポリシー設定。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9jb25maWc.display_name": {
-          "source": "SFTP Config",
+          "source": "SFTP config",
           "message": "SFTP 設定"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9jb25maWc.short_desc": {
@@ -296,7 +296,7 @@
           "message": "`Qore::Ssh::SshServerConfig.sftp_factory_callback` に渡されるSFTPファクトリコールバック。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9mYWN0b3J5X2NhbGxiYWNr.display_name": {
-          "source": "SFTP Factory Callback",
+          "source": "SFTP factory callback",
           "message": "SFTP ファクトリコールバック"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9mYWN0b3J5X2NhbGxiYWNr.short_desc": {
@@ -316,7 +316,7 @@
           "message": "任意の既存の`VirtualSftpExchangeRecordStore`または`VirtualSftpExchange`オブジェクト。設定されている場合、接続は受信したSFTPセッションおよび汎用の`SftpServerExchange`データプロバイダブリッジの両方でこれを使用します。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.YmFja2VuZA.display_name": {
-          "source": "Virtual Exchange Backend",
+          "source": "Virtual exchange backend",
           "message": "仮想エクスチェンジバックエンド"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.YmFja2VuZA.short_desc": {
@@ -328,7 +328,7 @@
           "message": "専用 SQLite データベースの絶対パス。`/staging` への非公開アップロード、上書きしない `/inbound` への名前変更、`list-publications` による再取得が可能になります。"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.cHVibGljYXRpb25fZGF0YWJhc2U.display_name": {
-          "source": "Publication Database",
+          "source": "Publication database",
           "message": "公開データベース"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.cHVibGljYXRpb25fZGF0YWJhc2U.short_desc": {
