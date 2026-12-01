@@ -33,7 +33,7 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
         const SharedOptions = DataProvider::ConnectionPresentation::prepareScheme(
             "SshServerConnections", "AbstractSshServerConnection", "en", {"options": {
             "host_keys": <ConnectionOptionInfo>{
-                "display_name": "Host Keys",
+                "display_name": "Host keys",
                 "short_desc": "List of host key files for the server listener",
                 "type": "list",
                 "desc": "List of SSH host key files to load for the listener. "
@@ -42,14 +42,14 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                 "preselected": True,
             },
             "listener_name": <ConnectionOptionInfo>{
-                "display_name": "Listener Name",
+                "display_name": "Listener name",
                 "short_desc": "Logical listener name reported in session metadata",
                 "type": "string",
                 "desc": "Logical listener name to place in listener status and accepted session metadata. "
                     "Defaults to the connection name.",
             },
             "limits": <ConnectionOptionInfo>{
-                "display_name": "Operational Limits",
+                "display_name": "Operational limits",
                 "short_desc": "Grouped operational limits for the listener",
                 "type": "hash",
                 "desc": "Grouped typed operational limits. "
@@ -63,7 +63,7 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                 "desc": "Optional SSH server banner presented during handshake.",
             },
             "services": <ConnectionOptionInfo>{
-                "display_name": "Service Controls",
+                "display_name": "Service controls",
                 "short_desc": "Grouped auth and service controls for the listener",
                 "type": "hash",
                 "desc": "Grouped typed service controls. "
@@ -71,7 +71,7 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                     "and `allow_sftp_service`.",
             },
             "auth_provider": <ConnectionOptionInfo>{
-                "display_name": "Auth Provider",
+                "display_name": "Auth provider",
                 "short_desc": "Object-driven authentication provider",
                 "type": "object",
                 "desc": "Authentication provider object passed to "
@@ -80,7 +80,7 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                     "`hash<Qore::Ssh::SshAuthDecision>`.",
             },
             "auth": <ConnectionOptionInfo>{
-                "display_name": "Auth Options",
+                "display_name": "Auth options",
                 "short_desc": "Grouped typed authentication configuration",
                 "type": "hash",
                 "desc": "Grouped typed authentication configuration compatible with "
@@ -89,26 +89,26 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                     "`SshServerAuthProvider::VirtualSshAuthProvider` from this hash.",
             },
             "server_options": <ConnectionOptionInfo>{
-                "display_name": "Listener Server Options",
+                "display_name": "Listener server options",
                 "short_desc": "Free-form listener-level libssh options",
                 "type": "hash",
                 "desc": "Free-form listener-level libssh server options passed through to "
                     "`Qore::Ssh::SshListenerConfig.server_options`.",
             },
             "auth_callback": <ConnectionOptionInfo>{
-                "display_name": "Auth Callback",
+                "display_name": "Auth callback",
                 "short_desc": "Authentication callback for accepted auth contexts",
                 "type": "code",
                 "desc": "Authentication callback passed to `Qore::Ssh::SshServerConfig.auth_callback`.",
             },
             "command_callback": <ConnectionOptionInfo>{
-                "display_name": "Command Callback",
+                "display_name": "Command callback",
                 "short_desc": "Command callback for accepted command sessions",
                 "type": "code",
                 "desc": "Command callback passed to `Qore::Ssh::SshServerConfig.command_callback`.",
             },
             "command_backend": <ConnectionOptionInfo>{
-                "display_name": "Command Backend",
+                "display_name": "Command backend",
                 "short_desc": "Virtual command backend shared by the server connection",
                 "type": "object",
                 "desc": "Optional generic virtual command backend object. When `command_callback` is not set, "
@@ -116,61 +116,61 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                     "`command_backend.handle(hash<SshCommandRequest>)`.",
             },
             "audit_callback": <ConnectionOptionInfo>{
-                "display_name": "Audit Callback",
+                "display_name": "Audit callback",
                 "short_desc": "Audit callback for server-side events",
                 "type": "code",
                 "desc": "Audit callback passed to `Qore::Ssh::SshServerConfig.audit_callback`.",
             },
             "sftp_factory_callback": <ConnectionOptionInfo>{
-                "display_name": "SFTP Factory Callback",
+                "display_name": "SFTP factory callback",
                 "short_desc": "Factory callback for accepted SFTP sessions",
                 "type": "code",
                 "desc": "SFTP factory callback passed to `Qore::Ssh::SshServerConfig.sftp_factory_callback`.",
             },
             "auth_config": <ConnectionOptionInfo>{
-                "display_name": "Auth Config",
+                "display_name": "Auth config",
                 "short_desc": "Free-form auth callback configuration",
                 "type": "hash",
                 "desc": "Free-form auth callback configuration passed to "
                     "`Qore::Ssh::SshServerConfig.auth_config`.",
             },
             "command_config": <ConnectionOptionInfo>{
-                "display_name": "Command Config",
+                "display_name": "Command config",
                 "short_desc": "Free-form command callback configuration",
                 "type": "hash",
                 "desc": "Free-form command callback configuration passed to "
                     "`Qore::Ssh::SshServerConfig.command_config`.",
             },
             "audit_config": <ConnectionOptionInfo>{
-                "display_name": "Audit Config",
+                "display_name": "Audit config",
                 "short_desc": "Free-form audit callback configuration",
                 "type": "hash",
                 "desc": "Free-form audit callback configuration passed to "
                     "`Qore::Ssh::SshServerConfig.audit_config`.",
             },
             "sftp_config": <ConnectionOptionInfo>{
-                "display_name": "SFTP Config",
+                "display_name": "SFTP config",
                 "short_desc": "Free-form SFTP callback and policy configuration",
                 "type": "hash",
                 "desc": "Free-form SFTP callback and policy configuration passed to "
                     "`Qore::Ssh::SshServerConfig.sftp_config`.",
             },
             "default_command_timeout_ms": <ConnectionOptionInfo>{
-                "display_name": "Default Command Timeout",
+                "display_name": "Default command timeout",
                 "short_desc": "Default command timeout in milliseconds",
                 "type": "int",
                 "desc": "Default command timeout passed to "
                     "`Qore::Ssh::SshServerConfig.default_command_timeout_ms`.",
             },
             "log_authenticated_sessions": <ConnectionOptionInfo>{
-                "display_name": "Log Authenticated Sessions",
+                "display_name": "Log authenticated sessions",
                 "short_desc": "Enable authenticated-session logging",
                 "type": "bool",
                 "desc": "Controls `Qore::Ssh::SshServerConfig.log_authenticated_sessions`.",
                 "default_value": True,
             },
             "log_file_transfers": <ConnectionOptionInfo>{
-                "display_name": "Log File Transfers",
+                "display_name": "Log file transfers",
                 "short_desc": "Enable file-transfer logging",
                 "type": "bool",
                 "desc": "Controls `Qore::Ssh::SshServerConfig.log_file_transfers`.",
@@ -183,7 +183,7 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                 "desc": "Optional `LoggerInterface` object passed to `Qore::Ssh::SshServerConfig.logger`.",
             },
             "keepalive_interval_seconds": <ConnectionOptionInfo>{
-                "display_name": "Keepalive Interval",
+                "display_name": "Keepalive interval",
                 "short_desc": "Interval in seconds between server-side keepalive probes",
                 "type": "int",
                 "desc": "Interval in seconds between SSH keepalive probes sent by the server. "
@@ -191,14 +191,14 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                     "Defaults to `60` when unset; set to `0` or a negative value to disable keepalive probes.",
             },
             "idle_timeout_seconds": <ConnectionOptionInfo>{
-                "display_name": "Idle Timeout",
+                "display_name": "Idle timeout",
                 "short_desc": "Maximum idle time in seconds before disconnecting a session",
                 "type": "int",
                 "desc": "Maximum idle time in seconds before the server disconnects the session. "
                     "Measured from the last message received from the client.",
             },
             "auth_banner": <ConnectionOptionInfo>{
-                "display_name": "Auth Banner",
+                "display_name": "Auth banner",
                 "short_desc": "RFC 4252 pre-authentication banner message",
                 "type": "string",
                 "desc": "Pre-authentication banner sent to the client via `SSH_MSG_USERAUTH_BANNER` "
@@ -206,7 +206,7 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                     "which is set during the initial handshake.",
             },
             "security": <ConnectionOptionInfo>{
-                "display_name": "Security Options",
+                "display_name": "Security options",
                 "short_desc": "Grouped security options for ciphers, KEX, MACs, and IP filtering",
                 "type": "hash",
                 "desc": "Grouped typed security options. Supports `allowed_ciphers`, `allowed_kex`, "

@@ -8,7 +8,7 @@
           "message": "Voliteľný generický objekt virtuálneho príkazového backendu. Keď nie je nastavené `command_callback`, spojenie vytvorí typovaný callback, ktorý deleguje na `command_backend.handle(hash<SshCommandRequest>)`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9iYWNrZW5k.display_name": {
-          "source": "Command Backend",
+          "source": "Command backend",
           "message": "Príkazový backend"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9iYWNrZW5k.short_desc": {
@@ -20,7 +20,7 @@
           "message": "Príkazový callback odovzdaný `Qore::Ssh::SshServerConfig.command_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jYWxsYmFjaw.display_name": {
-          "source": "Command Callback",
+          "source": "Command callback",
           "message": "Spúšťač príkazov"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jYWxsYmFjaw.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Voľný formát konfigurácie spúšťača príkazov odovzdaný `Qore::Ssh::SshServerConfig.command_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jb25maWc.display_name": {
-          "source": "Command Config",
+          "source": "Command config",
           "message": "Nastavenie príkazov"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jb25maWc.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Skupinová konfigurácia overovania s typmi kompatibilná s `SshServerAuthProvider::VirtualSshAuthProviderOptions`. Keď nie je nastavené `auth_provider`, spojenie vytvorí vlastný `SshServerAuthProvider::VirtualSshAuthProvider` z tohto hashu."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aA.display_name": {
-          "source": "Auth Options",
+          "source": "Auth options",
           "message": "Možnosti overenia"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aA.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Predautentifikačný banner odoslaný klientovi cez `SSH_MSG_USERAUTH_BANNER` pred začiatkom výmeny overovacích údajov. Odlišný od identifikačného `banner` SSH, ktorý sa nastavuje počas počiatočného handshake-u."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9iYW5uZXI.display_name": {
-          "source": "Auth Banner",
+          "source": "Auth banner",
           "message": "Predautentifikačný banner"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9iYW5uZXI.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Overovací callback pre daný `Qore::Ssh::SshServerConfig.auth_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jYWxsYmFjaw.display_name": {
-          "source": "Auth Callback",
+          "source": "Auth callback",
           "message": "Overovací callback"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jYWxsYmFjaw.short_desc": {
@@ -80,7 +80,7 @@
           "message": "Voľne formátovaná konfigurácia overovacieho callbacku pre daný `Qore::Ssh::SshServerConfig.auth_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jb25maWc.display_name": {
-          "source": "Auth Config",
+          "source": "Auth config",
           "message": "Konfigurácia overovania"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jb25maWc.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Objekt poskytovateľa overenia odovzdaný `Qore::Ssh::SshServerConfig.auth_provider`. Objekt musí implementovať `authenticate(hash<Qore::Ssh::SshAuthContextInfo>)` a vrátiť `hash<Qore::Ssh::SshAuthDecision>`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9wcm92aWRlcg.display_name": {
-          "source": "Auth Provider",
+          "source": "Auth provider",
           "message": "Poskytovateľ overenia"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9wcm92aWRlcg.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Konfigurácia volania auditu vo voľnom formáte odovzdaná `Qore::Ssh::SshServerConfig.audit_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY29uZmln.display_name": {
-          "source": "Audit Config",
+          "source": "Audit config",
           "message": "Konfigurácia auditu"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY29uZmln.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Volanie auditu odovzdané `Qore::Ssh::SshServerConfig.audit_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY2FsbGJhY2s.display_name": {
-          "source": "Audit Callback",
+          "source": "Audit callback",
           "message": "Auditovací callback"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY2FsbGJhY2s.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Prednastavený časový limit príkazu odovzdaný `Qore::Ssh::SshServerConfig.default_command_timeout_ms`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.ZGVmYXVsdF9jb21tYW5kX3RpbWVvdXRfbXM.display_name": {
-          "source": "Default Command Timeout",
+          "source": "Default command timeout",
           "message": "Prednastavený časový limit príkazu"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.ZGVmYXVsdF9jb21tYW5kX3RpbWVvdXRfbXM.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Interval v sekundách med zasielaním keepalive skenov pre SSH server. Pomáha detekovať neaktívne spojenia cez neisté siete. Predvolené hodnoty `60` pri nezadaní; nastavte na `0` alebo zápornú hodnotu pre vypnutie keepalive skenov."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.a2VlcGFsaXZlX2ludGVydmFsX3NlY29uZHM.display_name": {
-          "source": "Keepalive Interval",
+          "source": "Keepalive interval",
           "message": "Interval keepalive"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.a2VlcGFsaXZlX2ludGVydmFsX3NlY29uZHM.short_desc": {
@@ -164,7 +164,7 @@
           "message": "Zoznam súborov SSH hostových kľúčov na načítanie pre poslucháča. Každý súbor musí obsahovať súkromný kľúč hosta podporovaný knižnicou libssh."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aG9zdF9rZXlz.display_name": {
-          "source": "Host Keys",
+          "source": "Host keys",
           "message": "Hostové kľúče"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aG9zdF9rZXlz.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Maximálna doba nečinnosti v sekundách pred odpojením session serverom. Merané od poslednej správy prijatej od klienta."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aWRsZV90aW1lb3V0X3NlY29uZHM.display_name": {
-          "source": "Idle Timeout",
+          "source": "Idle timeout",
           "message": "Časový limit nečinnosti"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aWRsZV90aW1lb3V0X3NlY29uZHM.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Ovláda `Qore::Ssh::SshServerConfig.log_authenticated_sessions`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2F1dGhlbnRpY2F0ZWRfc2Vzc2lvbnM.display_name": {
-          "source": "Log Authenticated Sessions",
+          "source": "Log authenticated sessions",
           "message": "Záznam prihlásených relácií"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2F1dGhlbnRpY2F0ZWRfc2Vzc2lvbnM.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Ovláda `Qore::Ssh::SshServerConfig.log_file_transfers`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2ZpbGVfdHJhbnNmZXJz.display_name": {
-          "source": "Log File Transfers",
+          "source": "Log file transfers",
           "message": "Záznam prenosu súborov"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2ZpbGVfdHJhbnNmZXJz.short_desc": {
@@ -224,7 +224,7 @@
           "message": "Skupinované typované operačné obmedzenia. V súčasnosti podporuje `max_sessions` na určitý horný limit súčasne prijatých relácií na každom poslucháčovi."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGltaXRz.display_name": {
-          "source": "Operational Limits",
+          "source": "Operational limits",
           "message": "Operačné obmedzenia"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGltaXRz.short_desc": {
@@ -236,7 +236,7 @@
           "message": "Logické meno poslucháča pre zahrnutie do stavu poslucháča a metadát prijatých relácií. Predvolené je meno spojenia."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGlzdGVuZXJfbmFtZQ.display_name": {
-          "source": "Listener Name",
+          "source": "Listener name",
           "message": "Názov poslucháča"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGlzdGVuZXJfbmFtZQ.short_desc": {
@@ -248,7 +248,7 @@
           "message": "Skupinované typované bezpečnostné nastavenia. Podporuje `allowed_ciphers`, `allowed_kex`, `allowed_macs`, `allowed_hostkey_algorithms` (mená algoritmov oddelené čiarkami) a `allowed_addresses` / `denied_addresses` (zoznamy CIDR alebo IP adresy bez značky)."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Options",
+          "source": "Security options",
           "message": "Možnosti zabezpečenia"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VjdXJpdHk.short_desc": {
@@ -260,7 +260,7 @@
           "message": "Voľne formátované nastavenia servera libssh na úrovni požívateľa, prenášané cez `Qore::Ssh::SshListenerConfig.server_options`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmVyX29wdGlvbnM.display_name": {
-          "source": "Listener Server Options",
+          "source": "Listener server options",
           "message": "Možnosti požívateľa servera"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmVyX29wdGlvbnM.short_desc": {
@@ -272,7 +272,7 @@
           "message": "Skupiny typovaných ovládacích prvkov služieb. V súčasnosti podporuje `enabled_auth_methods`, `allow_command_service` a `allow_sftp_service`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmljZXM.display_name": {
-          "source": "Service Controls",
+          "source": "Service controls",
           "message": "Ovládacie prvky služieb"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmljZXM.short_desc": {
@@ -284,7 +284,7 @@
           "message": "Voľný formát SFTP callbacku a konfigurácie politík preposlaný do `Qore::Ssh::SshServerConfig.sftp_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9jb25maWc.display_name": {
-          "source": "SFTP Config",
+          "source": "SFTP config",
           "message": "Nastavenie SFTP"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9jb25maWc.short_desc": {
@@ -296,8 +296,8 @@
           "message": "SFTP factory callback preposlaný do `Qore::Ssh::SshServerConfig.sftp_factory_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9mYWN0b3J5X2NhbGxiYWNr.display_name": {
-          "source": "SFTP Factory Callback",
-          "message": "SFTP Factory Callback"
+          "source": "SFTP factory callback",
+          "message": "SFTP factory callback"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9mYWN0b3J5X2NhbGxiYWNr.short_desc": {
           "source": "Factory callback for accepted SFTP sessions",
@@ -316,7 +316,7 @@
           "message": "Voliteľný existujúci `VirtualSftpExchangeRecordStore` alebo `VirtualSftpExchange` objekt. Ak je nastavený, spojenie ho používa pre prijaté SFTP relácie aj pre generický `SftpServerExchange` most pre poskytovateľa dát."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.YmFja2VuZA.display_name": {
-          "source": "Virtual Exchange Backend",
+          "source": "Virtual exchange backend",
           "message": "Backend virtuálnej výmeny"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.YmFja2VuZA.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Absolútna cesta k vyhradenej databáze SQLite. Umožňuje súkromné nahrávanie do `/staging`, premenovanie do `/inbound` bez prepísania a opätovné načítanie cez `list-publications`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.cHVibGljYXRpb25fZGF0YWJhc2U.display_name": {
-          "source": "Publication Database",
+          "source": "Publication database",
           "message": "Databáza publikácií"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.cHVibGljYXRpb25fZGF0YWJhc2U.short_desc": {

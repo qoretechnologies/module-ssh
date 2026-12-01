@@ -8,7 +8,7 @@
           "message": "Opcjonalny ogólny obiekt wirtualnego backendu polecenia. Gdy `command_callback` nie jest ustawione, połączenie tworzy typowany wywołanie zwrotne, które deleguje do `command_backend.handle(hash<SshCommandRequest>)`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9iYWNrZW5k.display_name": {
-          "source": "Command Backend",
+          "source": "Command backend",
           "message": "Backend polecenia"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9iYWNrZW5k.short_desc": {
@@ -20,7 +20,7 @@
           "message": "Wywołanie zwrotne polecenia przekazane do `Qore::Ssh::SshServerConfig.command_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jYWxsYmFjaw.display_name": {
-          "source": "Command Callback",
+          "source": "Command callback",
           "message": "Wywołanie zwrotne polecenia"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jYWxsYmFjaw.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Wolna forma konfiguracji wywołania zwrotnego polecenia przekazana do `Qore::Ssh::SshServerConfig.command_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jb25maWc.display_name": {
-          "source": "Command Config",
+          "source": "Command config",
           "message": "Konfiguracja polecenia"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jb25maWc.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Zgrupowana konfiguracja uwierzytelniania typu zgodna z `SshServerAuthProvider::VirtualSshAuthProviderOptions`. Gdy `auth_provider` nie jest ustawione, połączenie generuje wbudowany `SshServerAuthProvider::VirtualSshAuthProvider` na podstawie tego hashu."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aA.display_name": {
-          "source": "Auth Options",
+          "source": "Auth options",
           "message": "Opcje uwierzytelniania"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aA.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Baner przed uwierzytelnieniem wysyłany do klienta przez `SSH_MSG_USERAUTH_BANNER` przed rozpoczęciem wymiany uwierzytelnienia. Różni się od identyfikacji SSH `banner`, która jest ustawiana podczas początkowego połączenia."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9iYW5uZXI.display_name": {
-          "source": "Auth Banner",
+          "source": "Auth banner",
           "message": "Baner uwierzytelniania"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9iYW5uZXI.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Wywołanie zwrotne uwierzytelniania przekazane do `Qore::Ssh::SshServerConfig.auth_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jYWxsYmFjaw.display_name": {
-          "source": "Auth Callback",
+          "source": "Auth callback",
           "message": "Wywołanie zwrotne uwierzytelniania"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jYWxsYmFjaw.short_desc": {
@@ -80,7 +80,7 @@
           "message": "Wolna forma konfiguracji wywołania zwrotnego uwierzytelniania przekazana do `Qore::Ssh::SshServerConfig.auth_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jb25maWc.display_name": {
-          "source": "Auth Config",
+          "source": "Auth config",
           "message": "Konfiguracja uwierzytelniania"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jb25maWc.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Obiekt dostawcy uwierzytelniania przekazany do `Qore::Ssh::SshServerConfig.auth_provider`. Obiekt musi implementować `authenticate(hash<Qore::Ssh::SshAuthContextInfo>)` i zwracać `hash<Qore::Ssh::SshAuthDecision>`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9wcm92aWRlcg.display_name": {
-          "source": "Auth Provider",
+          "source": "Auth provider",
           "message": "Dostawca uwierzytelniania"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9wcm92aWRlcg.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Wolna konfiguracja wywołania zwrotnego audytu przekazana do `Qore::Ssh::SshServerConfig.audit_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY29uZmln.display_name": {
-          "source": "Audit Config",
+          "source": "Audit config",
           "message": "Konfiguracja audytu"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY29uZmln.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Wywołanie zwrotne audytu przekazane do `Qore::Ssh::SshServerConfig.audit_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY2FsbGJhY2s.display_name": {
-          "source": "Audit Callback",
+          "source": "Audit callback",
           "message": "Wywołanie zwrotne audytu"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY2FsbGJhY2s.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Domyślny czas oczekiwania na polecenie przekazywany do `Qore::Ssh::SshServerConfig.default_command_timeout_ms`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.ZGVmYXVsdF9jb21tYW5kX3RpbWVvdXRfbXM.display_name": {
-          "source": "Default Command Timeout",
+          "source": "Default command timeout",
           "message": "Domyślny czas oczekiwania na polecenie"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.ZGVmYXVsdF9jb21tYW5kX3RpbWVvdXRfbXM.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Interwał w sekundach między sondami keepalive wysyłanymi przez serwer. Pomaga wykrywać nieaktywne połączenia w niezawodnych sieciach. Domyślnie `60` jeśli nie ustawiono; ustaw na `0` lub wartość ujemną, aby wyłączyć sondy keepalive."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.a2VlcGFsaXZlX2ludGVydmFsX3NlY29uZHM.display_name": {
-          "source": "Keepalive Interval",
+          "source": "Keepalive interval",
           "message": "Interwał keepalive"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.a2VlcGFsaXZlX2ludGVydmFsX3NlY29uZHM.short_desc": {
@@ -164,7 +164,7 @@
           "message": "Lista plików kluczy hosta SSH do załadowania przez nasłuchiwacz. Każdy plik musi zawierać prywatny klucz hosta obsługiwany przez libssh."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aG9zdF9rZXlz.display_name": {
-          "source": "Host Keys",
+          "source": "Host keys",
           "message": "Klucze hosta"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aG9zdF9rZXlz.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Maksymalny czas bezczynności w sekundach przed rozłączeniem sesji przez serwer. Mierzone od ostatniej wiadomości odebranej od klienta."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aWRsZV90aW1lb3V0X3NlY29uZHM.display_name": {
-          "source": "Idle Timeout",
+          "source": "Idle timeout",
           "message": "Czas wygaśnięcia bezczynności"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aWRsZV90aW1lb3V0X3NlY29uZHM.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Steruje `Qore::Ssh::SshServerConfig.log_authenticated_sessions`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2F1dGhlbnRpY2F0ZWRfc2Vzc2lvbnM.display_name": {
-          "source": "Log Authenticated Sessions",
+          "source": "Log authenticated sessions",
           "message": "Rejestruj zalogowane sesje"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2F1dGhlbnRpY2F0ZWRfc2Vzc2lvbnM.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Steruje `Qore::Ssh::SshServerConfig.log_file_transfers`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2ZpbGVfdHJhbnNmZXJz.display_name": {
-          "source": "Log File Transfers",
+          "source": "Log file transfers",
           "message": "Rejestruj przesyłanie plików"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2ZpbGVfdHJhbnNmZXJz.short_desc": {
@@ -224,7 +224,7 @@
           "message": "Zgrupowane ograniczenia operacyjne typu. Obecnie obsługuje `max_sessions` do deterministycznego ograniczenia liczby równocześnie akceptowanych sesji na słuchaczu."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGltaXRz.display_name": {
-          "source": "Operational Limits",
+          "source": "Operational limits",
           "message": "Ograniczenia operacyjne"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGltaXRz.short_desc": {
@@ -236,7 +236,7 @@
           "message": "Logiczna nazwa słuchacza do umieszczenia w stanie słuchacza i metadanych akceptowanych sesji. Domyślnie to nazwa połączenia."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGlzdGVuZXJfbmFtZQ.display_name": {
-          "source": "Listener Name",
+          "source": "Listener name",
           "message": "Nazwa słuchacza"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGlzdGVuZXJfbmFtZQ.short_desc": {
@@ -248,7 +248,7 @@
           "message": "Zgrupowane opcje bezpieczeństwa typu. Obsługuje `allowed_ciphers`, `allowed_kex`, `allowed_macs`, `allowed_hostkey_algorithms` (nazwy algorytmów oddzielone przecinkami) oraz `allowed_addresses` / `denied_addresses` (listy CIDR lub IP bez prefiksu)."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Options",
+          "source": "Security options",
           "message": "Opcje bezpieczeństwa"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VjdXJpdHk.short_desc": {
@@ -260,7 +260,7 @@
           "message": "Wolne pole opcje serwera libssh na poziomie słuchacza przekazywane dalej do `Qore::Ssh::SshListenerConfig.server_options`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmVyX29wdGlvbnM.display_name": {
-          "source": "Listener Server Options",
+          "source": "Listener server options",
           "message": "Opcje serwera nasłuchującego"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmVyX29wdGlvbnM.short_desc": {
@@ -272,7 +272,7 @@
           "message": "Zgrupowane kontrolki usług typu. Obecnie obsługuje `enabled_auth_methods`, `allow_command_service` i `allow_sftp_service`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmljZXM.display_name": {
-          "source": "Service Controls",
+          "source": "Service controls",
           "message": "Kontrolki usługi"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmljZXM.short_desc": {
@@ -284,7 +284,7 @@
           "message": "Wolne konfiguracje wywołań zwrotnych i zasad SFTP przekazywane do `Qore::Ssh::SshServerConfig.sftp_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9jb25maWc.display_name": {
-          "source": "SFTP Config",
+          "source": "SFTP config",
           "message": "Konfiguracja SFTP"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9jb25maWc.short_desc": {
@@ -296,7 +296,7 @@
           "message": "Wywołanie zwrotne fabryki SFTP przekazane do `Qore::Ssh::SshServerConfig.sftp_factory_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9mYWN0b3J5X2NhbGxiYWNr.display_name": {
-          "source": "SFTP Factory Callback",
+          "source": "SFTP factory callback",
           "message": "Wywołanie zwrotne fabryki SFTP"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9mYWN0b3J5X2NhbGxiYWNr.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Opcjonalny istniejący obiekt `VirtualSftpExchangeRecordStore` lub `VirtualSftpExchange`. Gdy ustawiony, połączenie używa go zarówno dla akceptowanych sesji SFTP, jak i dla mostka dostępu do danych `SftpServerExchange`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.YmFja2VuZA.display_name": {
-          "source": "Virtual Exchange Backend",
+          "source": "Virtual exchange backend",
           "message": "Backend wirtualnej wymiany"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.YmFja2VuZA.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Bezwzględna ścieżka do dedykowanej bazy SQLite. Umożliwia prywatne przesyłanie do `/staging`, zmianę nazwy do `/inbound` bez nadpisywania i ponowny odczyt przez `list-publications`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.cHVibGljYXRpb25fZGF0YWJhc2U.display_name": {
-          "source": "Publication Database",
+          "source": "Publication database",
           "message": "Baza publikacji"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.cHVibGljYXRpb25fZGF0YWJhc2U.short_desc": {

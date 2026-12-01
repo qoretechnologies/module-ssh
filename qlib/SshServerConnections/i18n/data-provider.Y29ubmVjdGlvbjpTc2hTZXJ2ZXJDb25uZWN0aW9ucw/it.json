@@ -8,7 +8,7 @@
           "message": "Oggetto backend di comando virtuale opzionale e generico. Quando `command_callback` non è impostato, la connessione genera un callback tipizzato che delega a `command_backend.handle(hash<SshCommandRequest>)`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9iYWNrZW5k.display_name": {
-          "source": "Command Backend",
+          "source": "Command backend",
           "message": "Backend del comando"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9iYWNrZW5k.short_desc": {
@@ -20,7 +20,7 @@
           "message": "Callback del comando passato a `Qore::Ssh::SshServerConfig.command_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jYWxsYmFjaw.display_name": {
-          "source": "Command Callback",
+          "source": "Command callback",
           "message": "Callback del comando"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jYWxsYmFjaw.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Configurazione del callback del comando in formato libero passata a `Qore::Ssh::SshServerConfig.command_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jb25maWc.display_name": {
-          "source": "Command Config",
+          "source": "Command config",
           "message": "Configurazione del comando"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.Y29tbWFuZF9jb25maWc.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Configurazione raggruppata di autenticazione tipizzata compatibile con `SshServerAuthProvider::VirtualSshAuthProviderOptions`. Quando `auth_provider` non è impostato, la connessione genera un `SshServerAuthProvider::VirtualSshAuthProvider` integrato da questo hash."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aA.display_name": {
-          "source": "Auth Options",
+          "source": "Auth options",
           "message": "Opzioni di autenticazione"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aA.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Banner pre-autenticazione inviato al client tramite `SSH_MSG_USERAUTH_BANNER` prima dell'inizio dello scambio di autenticazione. Diverso dall'identificazione SSH `banner` che viene impostata durante il handshake iniziale."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9iYW5uZXI.display_name": {
-          "source": "Auth Banner",
+          "source": "Auth banner",
           "message": "Banner di autenticazione"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9iYW5uZXI.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Callback di autenticazione passato a `Qore::Ssh::SshServerConfig.auth_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jYWxsYmFjaw.display_name": {
-          "source": "Auth Callback",
+          "source": "Auth callback",
           "message": "Callback di autenticazione"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jYWxsYmFjaw.short_desc": {
@@ -80,7 +80,7 @@
           "message": "Configurazione del callback di autenticazione libera passata a `Qore::Ssh::SshServerConfig.auth_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jb25maWc.display_name": {
-          "source": "Auth Config",
+          "source": "Auth config",
           "message": "Configurazione di autenticazione"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9jb25maWc.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Oggetto provider di autenticazione passato a `Qore::Ssh::SshServerConfig.auth_provider`. L'oggetto deve implementare `authenticate(hash<Qore::Ssh::SshAuthContextInfo>)` e restituire `hash<Qore::Ssh::SshAuthDecision>`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9wcm92aWRlcg.display_name": {
-          "source": "Auth Provider",
+          "source": "Auth provider",
           "message": "Provider di autenticazione"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXV0aF9wcm92aWRlcg.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Configurazione callback di audit libera passata a `Qore::Ssh::SshServerConfig.audit_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY29uZmln.display_name": {
-          "source": "Audit Config",
+          "source": "Audit config",
           "message": "Configurazione audit"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY29uZmln.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Callback di audit passata a `Qore::Ssh::SshServerConfig.audit_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY2FsbGJhY2s.display_name": {
-          "source": "Audit Callback",
+          "source": "Audit callback",
           "message": "Callback di audit"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.YXVkaXRfY2FsbGJhY2s.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Timeout predefinito del comando passato a `Qore::Ssh::SshServerConfig.default_command_timeout_ms`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.ZGVmYXVsdF9jb21tYW5kX3RpbWVvdXRfbXM.display_name": {
-          "source": "Default Command Timeout",
+          "source": "Default command timeout",
           "message": "Timeout predefinito del comando"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.ZGVmYXVsdF9jb21tYW5kX3RpbWVvdXRfbXM.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Intervallo in secondi tra i probe di keepalive inviati dal server. Aiuta a rilevare connessioni interrotte su reti non affidabili. Predefinito a `60` se non impostato; impostare a `0` o a un valore negativo per disabilitare i probe di keepalive."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.a2VlcGFsaXZlX2ludGVydmFsX3NlY29uZHM.display_name": {
-          "source": "Keepalive Interval",
+          "source": "Keepalive interval",
           "message": "Intervallo keepalive"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.a2VlcGFsaXZlX2ludGVydmFsX3NlY29uZHM.short_desc": {
@@ -164,7 +164,7 @@
           "message": "Elenco dei file di chiave host SSH da caricare per l'ascoltatore. Ogni file deve contenere una chiave privata host supportata da libssh."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aG9zdF9rZXlz.display_name": {
-          "source": "Host Keys",
+          "source": "Host keys",
           "message": "Chiavi Host"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aG9zdF9rZXlz.short_desc": {
@@ -176,7 +176,7 @@
           "message": "Tempo massimo di inattività in secondi prima che il server interrompa la sessione. Misurato dall'ultimo messaggio ricevuto dal client."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aWRsZV90aW1lb3V0X3NlY29uZHM.display_name": {
-          "source": "Idle Timeout",
+          "source": "Idle timeout",
           "message": "Timeout Inattività"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.aWRsZV90aW1lb3V0X3NlY29uZHM.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Controlla `Qore::Ssh::SshServerConfig.log_authenticated_sessions`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2F1dGhlbnRpY2F0ZWRfc2Vzc2lvbnM.display_name": {
-          "source": "Log Authenticated Sessions",
+          "source": "Log authenticated sessions",
           "message": "Registra le Sessioni Autenticate"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2F1dGhlbnRpY2F0ZWRfc2Vzc2lvbnM.short_desc": {
@@ -200,7 +200,7 @@
           "message": "Controlla `Qore::Ssh::SshServerConfig.log_file_transfers`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2ZpbGVfdHJhbnNmZXJz.display_name": {
-          "source": "Log File Transfers",
+          "source": "Log file transfers",
           "message": "Registra gli trasferimenti file"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bG9nX2ZpbGVfdHJhbnNmZXJz.short_desc": {
@@ -224,7 +224,7 @@
           "message": "Limiti operativi tipizzati raggruppati. Attualmente supporta `max_sessions` per un limite deterministico sul numero di sessioni accettate contemporaneamente per ogni listener."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGltaXRz.display_name": {
-          "source": "Operational Limits",
+          "source": "Operational limits",
           "message": "Limiti operativi"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGltaXRz.short_desc": {
@@ -236,7 +236,7 @@
           "message": "Nome logico del listener da includere nello stato del listener e nei metadati delle sessioni accettate. Predefinito al nome della connessione."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGlzdGVuZXJfbmFtZQ.display_name": {
-          "source": "Listener Name",
+          "source": "Listener name",
           "message": "Nome del listener"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.bGlzdGVuZXJfbmFtZQ.short_desc": {
@@ -248,7 +248,7 @@
           "message": "Opzioni di sicurezza tipizzate raggruppate. Supporta `allowed_ciphers`, `allowed_kex`, `allowed_macs`, `allowed_hostkey_algorithms` (nomi di algoritmi separati da virgola) e `allowed_addresses` / `denied_addresses` (el elisti CIDR o indirizzi IP semplici)."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Options",
+          "source": "Security options",
           "message": "Opzioni di sicurezza"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VjdXJpdHk.short_desc": {
@@ -260,7 +260,7 @@
           "message": "Opzioni libssh server di livello listener in formato libero passate direttamente a `Qore::Ssh::SshListenerConfig.server_options`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmVyX29wdGlvbnM.display_name": {
-          "source": "Listener Server Options",
+          "source": "Listener server options",
           "message": "Opzioni del server listener"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmVyX29wdGlvbnM.short_desc": {
@@ -272,7 +272,7 @@
           "message": "Controlli di servizio tipizzati raggruppati. Attualmente supporta `enabled_auth_methods`, `allow_command_service` e `allow_sftp_service`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmljZXM.display_name": {
-          "source": "Service Controls",
+          "source": "Service controls",
           "message": "Controlli del servizio"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2VydmljZXM.short_desc": {
@@ -284,7 +284,7 @@
           "message": "Configurazione libera di callback e politiche SFTP passata a `Qore::Ssh::SshServerConfig.sftp_config`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9jb25maWc.display_name": {
-          "source": "SFTP Config",
+          "source": "SFTP config",
           "message": "Configurazione SFTP"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9jb25maWc.short_desc": {
@@ -296,7 +296,7 @@
           "message": "Callback factory SFTP passato a `Qore::Ssh::SshServerConfig.sftp_factory_callback`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9mYWN0b3J5X2NhbGxiYWNr.display_name": {
-          "source": "SFTP Factory Callback",
+          "source": "SFTP factory callback",
           "message": "Callback Factory SFTP"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.QWJzdHJhY3RTc2hTZXJ2ZXJDb25uZWN0aW9u.option.c2Z0cF9mYWN0b3J5X2NhbGxiYWNr.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Oggetto `VirtualSftpExchangeRecordStore` o `VirtualSftpExchange` esistente opzionale. Quando impostato, la connessione lo utilizza sia per le sessioni SFTP accettate che per il ponte generico `SftpServerExchange` per i dati."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.YmFja2VuZA.display_name": {
-          "source": "Virtual Exchange Backend",
+          "source": "Virtual exchange backend",
           "message": "Backend exchange virtuale"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.YmFja2VuZA.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Percorso assoluto di un database SQLite dedicato. Abilita i caricamenti privati in `/staging`, la rinomina in `/inbound` senza sovrascrittura e la rilettura tramite `list-publications`."
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.cHVibGljYXRpb25fZGF0YWJhc2U.display_name": {
-          "source": "Publication Database",
+          "source": "Publication database",
           "message": "Database delle pubblicazioni"
         },
         "connection.U3NoU2VydmVyQ29ubmVjdGlvbnM.scheme.U2Z0cFNlcnZlckNvbm5lY3Rpb24.option.cHVibGljYXRpb25fZGF0YWJhc2U.short_desc": {

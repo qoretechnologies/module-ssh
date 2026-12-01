@@ -14,6 +14,9 @@ class ConnectionPresentationTest inherits QUnit::Test {
     private shared() {
         hash<auto> first = SshCommandServerConnection::ConnectionScheme;
         hash<auto> second = SftpServerConnection::ConnectionScheme;
+        assertEq("Host keys", first.options.host_keys.display_name);
+        assertEq("SFTP factory callback", second.options.sftp_factory_callback.display_name);
+        assertEq("Virtual exchange backend", second.options.backend.display_name);
         foreach string key in (keys first.options) {
             assertEq(first.options{key}.presentation_sources, second.options{key}.presentation_sources, key);
         }
