@@ -79,7 +79,10 @@ VirtualSshAuthProvider provider(<VirtualSshAuthProviderOptions>{
     (@ref SshServerConnections::AbstractSshServerConnection::getServerConfig() "getServerConfig()"); it uses the
     server that the connection creates.  The connection's \c auth, \c auth_provider, \c auth_callback and
     \c auth_config options are sensitive: the information of the connection shown without passwords leaves them out.
-    Lending a provider object itself lends its use: code that is given it can authenticate with it.
+    A known limitation, which is not the intended design, is tracked in
+    <a href="https://github.com/qoretechnologies/qore/issues/8797">qore#8797</a>: a provider object should work only
+    through the server that it is lent with.  Until it is fixed, a host lends restricted or sandboxed code a server
+    connection rather than the provider object itself.
 
     @subsection sshauthpubkey Public-Key Authentication Example
 

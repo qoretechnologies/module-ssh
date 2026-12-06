@@ -232,9 +232,13 @@ public namespace SshServerAuthProvider {
         The options of the provider, with the users' passwords, are a secret of the provider (see
         @ref Qore::SandboxManager::checkSecretRead() "SandboxManager::checkSecretRead()"): restricted or sandboxed
         code that did not create the provider cannot read them with getOptions(), by name or through reflection, and
-        whole-object reads leave them out.  Lending the provider object lends its use: code that is given the provider
-        can authenticate with it; to let code run a server without that, lend it a server connection, whose
-        authentication options and provider are not given to such code.
+        whole-object reads leave them out.
+
+        @note A known limitation, which is not the intended design, is tracked in
+        <a href="https://github.com/qoretechnologies/qore/issues/8797">qore#8797</a>: a provider object should work
+        only through the server that it is lent with.  Until it is fixed, a host lends restricted or sandboxed code a
+        server connection, whose authentication options and provider are not given to such code, rather than the
+        provider object itself.
     */
     public class VirtualSshAuthProvider inherits AbstractSshAuthProvider {
         private {
