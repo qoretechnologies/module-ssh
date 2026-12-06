@@ -71,6 +71,19 @@ VirtualSshAuthProvider provider(<VirtualSshAuthProviderOptions>{
     Each method section supports @c allowed_usernames / @c denied_usernames
     filtering and an optional @c validator callback for app-level logic.
 
+    The options of the provider, with the users' passwords, are a secret of the provider: restricted or sandboxed
+    code that did not create the provider cannot read them
+    (@ref SshServerAuthProvider::VirtualSshAuthProvider::getOptions() "getOptions()" raises
+    \c SENSITIVE-MEMBER-ACCESS).  In the same way, such code cannot read the server configuration of an SSH server
+    connection that it did not create, which has the connection's authentication provider and options
+    (@ref SshServerConnections::AbstractSshServerConnection::getServerConfig() "getServerConfig()"); it uses the
+    server that the connection creates.  The connection's \c auth, \c auth_provider, \c auth_callback and
+    \c auth_config options are sensitive: the information of the connection shown without passwords leaves them out.
+    A known limitation, which is not the intended design, is tracked in
+    <a href="https://github.com/qoretechnologies/qore/issues/8797">qore#8797</a>: a provider object should work only
+    through the server that it is lent with.  Until it is fixed, a host lends restricted or sandboxed code a server
+    connection rather than the provider object itself.
+
     @subsection sshauthpubkey Public-Key Authentication Example
 
     @code{.py}

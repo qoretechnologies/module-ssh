@@ -78,6 +78,8 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                     "`Qore::Ssh::SshServerConfig.auth_provider`. The object must implement "
                     "`authenticate(hash<Qore::Ssh::SshAuthContextInfo>)` and return "
                     "`hash<Qore::Ssh::SshAuthDecision>`.",
+                # it holds or checks credentials (qore#8544)
+                "sensitive": True,
             },
             "auth": <ConnectionOptionInfo>{
                 "display_name": "Auth options",
@@ -87,6 +89,8 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                     "`SshServerAuthProvider::VirtualSshAuthProviderOptions`. When "
                     "`auth_provider` is not set, the connection synthesizes a built-in "
                     "`SshServerAuthProvider::VirtualSshAuthProvider` from this hash.",
+                # it holds or checks credentials (qore#8544)
+                "sensitive": True,
             },
             "server_options": <ConnectionOptionInfo>{
                 "display_name": "Listener server options",
@@ -100,6 +104,8 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                 "short_desc": "Authentication callback for accepted auth contexts",
                 "type": "code",
                 "desc": "Authentication callback passed to `Qore::Ssh::SshServerConfig.auth_callback`.",
+                # it holds or checks credentials (qore#8544)
+                "sensitive": True,
             },
             "command_callback": <ConnectionOptionInfo>{
                 "display_name": "Command callback",
@@ -133,6 +139,8 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
                 "type": "hash",
                 "desc": "Free-form auth callback configuration passed to "
                     "`Qore::Ssh::SshServerConfig.auth_config`.",
+                # it holds or checks credentials (qore#8544)
+                "sensitive": True,
             },
             "command_config": <ConnectionOptionInfo>{
                 "display_name": "Command config",
@@ -416,7 +424,28 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
     }
 
     #! returns a typed server configuration projected from the connection URL and options
+    /** @return a typed server configuration projected from the connection URL and options; it has the connection's
+        authentication provider (one created from the \c auth option has the users' passwords), callbacks and
+        configuration hashes
+
+        @throw SENSITIVE-MEMBER-ACCESS the calling code may not read the secrets of the connection: restricted or
+        sandboxed code is on its call chain and its %Program did not create the connection; such code uses the server
+        that the connection creates with @ref ConnectionProvider::AbstractConnection::get() "get()"
+
+        @note a subclass that adds to the configuration overrides the private \c getServerConfigImpl(), which the
+        connection's own code uses to create its server
+    */
     hash<Qore::Ssh::SshServerConfig> getServerConfig() {
+        # the configuration has the connection's authentication provider and options (qore#8544)
+        SandboxManager::checkSecretRead(self, "the server configuration");
+        return getServerConfigImpl();
+    }
+
+    #! returns a typed server configuration projected from the connection URL and options
+    /** The connection's own code creates its server with this method; a subclass that adds to the configuration
+        overrides this method, not getServerConfig()
+    */
+    private hash<Qore::Ssh::SshServerConfig> getServerConfigImpl() {
         hash<Qore::Ssh::SshServerConfig> config = <Qore::Ssh::SshServerConfig>{
             "name": name,
             "listeners": (getListenerConfig(),),
@@ -489,7 +518,7 @@ public class AbstractSshServerConnection inherits ConnectionProvider::AbstractCo
 
     #! returns a live Qore::Ssh::SshServer object; starts it when connect is true
     private Qore::Ssh::SshServer getImpl(bool connect = True, *hash<auto> rtopts) {
-        Qore::Ssh::SshServer server(getServerConfig());
+        Qore::Ssh::SshServer server(getServerConfigImpl());
         if (connect) {
             server.start();
         }

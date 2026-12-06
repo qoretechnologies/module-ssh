@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-%requires qore >= 2.3
+%requires qore >= 3.0
 %modern
 
 %requires(reexport) ssh
@@ -228,13 +228,25 @@ public namespace SshServerAuthProvider {
 
         Static validation and on-demand app validation use the same provider
         object API.
+
+        The options of the provider, with the users' passwords, are a secret of the provider (see
+        @ref Qore::SandboxManager::checkSecretRead() "SandboxManager::checkSecretRead()"): restricted or sandboxed
+        code that did not create the provider cannot read them with getOptions(), by name or through reflection, and
+        whole-object reads leave them out.
+
+        @note A known limitation, which is not the intended design, is tracked in
+        <a href="https://github.com/qoretechnologies/qore/issues/8797">qore#8797</a>: a provider object should work
+        only through the server that it is lent with.  Until it is fixed, a host lends restricted or sandboxed code a
+        server connection, whose authentication options and provider are not given to such code, rather than the
+        provider object itself.
     */
     public class VirtualSshAuthProvider inherits AbstractSshAuthProvider {
         private {
-            hash<VirtualSshAuthProviderOptions> options = <VirtualSshAuthProviderOptions>{};
+            #! the options, with the users' passwords: a secret of the provider (qore#8544)
+            sensitive hash<VirtualSshAuthProviderOptions> options = <VirtualSshAuthProviderOptions>{};
             *LoggerInterface logger;
             #! per-instance secret used to HMAC the round-tripped MFA completed-methods state
-            binary mfa_secret = get_random_bytes(32);
+            sensitive binary mfa_secret = get_random_bytes(32);
         }
 
         constructor(*hash<VirtualSshAuthProviderOptions> opts) {
@@ -282,7 +294,16 @@ public namespace SshServerAuthProvider {
             return cast<hash<Qore::Ssh::SshAuthDecision>>(result);
         }
 
+        #! Returns the options of the provider
+        /** @return the options of the provider, with the users' passwords
+
+            @throw SENSITIVE-MEMBER-ACCESS the calling code may not read the secrets of the provider: restricted or
+            sandboxed code is on its call chain and its %Program did not create the provider (for example, a provider
+            that a server connection created from its own options)
+        */
         hash<VirtualSshAuthProviderOptions> getOptions() {
+            # the options have the users' passwords (qore#8544)
+            SandboxManager::checkSecretRead(self, "the options");
             return options;
         }
 

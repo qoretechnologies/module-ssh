@@ -25,6 +25,10 @@
 
 #include <qore/QoreSandboxManager.h>
 
+#ifndef QORE_HAVE_SECRET_READ_CHECK
+#error "the ssh module requires a Qore library with the secret-read API (qore#8544)"
+#endif
+
 #include <cerrno>
 #include <limits>
 #include <mutex>
@@ -755,6 +759,8 @@ string SshKey::getFingerprint(int hash_type = SSH_PUBLICKEY_HASH_SHA256) [flags=
 
     @throw SSHKEY-ARG-ERROR invalid file format
     @throw SSHKEY-EXPORT-ERROR could not write the key (e.g. public-only key, permission denied)
+    @throw SENSITIVE-MEMBER-ACCESS the calling code may not read the private key: restricted or sandboxed code is on
+    its call chain and its %Program did not create the key object (a copy keeps the creator of the key that it copies)
 
     @par Example:
     @code{.py}
@@ -763,6 +769,10 @@ key.writePrivateKeyFile("/tmp/id_rsa_encrypted", "my-passphrase");
     @endcode
 */
 nothing SshKey::writePrivateKeyFile(string path, *string passphrase, int format = 0) [flags=NAMED_ARGS] {
+    // the private key is a secret (qore#8544)
+    if (qore_check_secret_read(self, "the private key", xsink)) {
+        return QoreValue();
+    }
     if (!ssh_file_format_valid(format)) {
         xsink->raiseException("SSHKEY-ARG-ERROR",
             "invalid file format %d; use SSH_FILE_FORMAT_DEFAULT (0), "
@@ -797,6 +807,8 @@ nothing SshKey::writePublicKeyFile(string path) [flags=NAMED_ARGS] {
 
     @throw SSHKEY-ARG-ERROR invalid file format
     @throw SSHKEY-EXPORT-ERROR could not export the key (e.g. public-only key)
+    @throw SENSITIVE-MEMBER-ACCESS the calling code may not read the private key: restricted or sandboxed code is on
+    its call chain and its %Program did not create the key object (a copy keeps the creator of the key that it copies)
 
     @par Example:
     @code{.py}
@@ -804,6 +816,10 @@ string pem = key.getPrivateKeyString();
     @endcode
 */
 string SshKey::getPrivateKeyString(*string passphrase, int format = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    // the private key is a secret (qore#8544)
+    if (qore_check_secret_read(self, "the private key", xsink)) {
+        return QoreValue();
+    }
     if (!ssh_file_format_valid(format)) {
         xsink->raiseException("SSHKEY-ARG-ERROR",
             "invalid file format %d; use SSH_FILE_FORMAT_DEFAULT (0), "

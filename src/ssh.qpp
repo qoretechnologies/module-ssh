@@ -918,7 +918,13 @@ static void ssh_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     SshNS.addConstant("SSH_PUBLICKEY_HASH_MD5", (int64)SSH_PUBLICKEY_HASH_MD5);
     SshNS.addConstant("SSH_PUBLICKEY_HASH_SHA256", (int64)SSH_PUBLICKEY_HASH_SHA256);
 
-    SshNS.addSystemClass(initSshKeyClass(SshNS));
+    {
+        // a secret holder (qore#8544): its methods that export the private key check their caller; a copy keeps
+        // the creator of the key that it copies
+        QoreClass* qc = initSshKeyClass(SshNS);
+        qc->setSecretHolder();
+        SshNS.addSystemClass(qc);
+    }
     SshNS.addSystemClass(initSshAuthContextClass(SshNS));
     SshNS.addSystemClass(initSshCommandSessionClass(SshNS));
     SshNS.addSystemClass(initSftpSessionClass(SshNS));
