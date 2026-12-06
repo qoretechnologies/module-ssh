@@ -125,8 +125,8 @@ public class SftpServerConnection inherits AbstractSshServerConnection {
     }
 
     #! Shares the staged exchange between every authenticated session and the receipt provider.
-    hash<Qore::Ssh::SshServerConfig> getServerConfig() {
-        hash<Qore::Ssh::SshServerConfig> config = AbstractSshServerConnection::getServerConfig();
+    private hash<Qore::Ssh::SshServerConfig> getServerConfigImpl() {
+        hash<Qore::Ssh::SshServerConfig> config = AbstractSshServerConnection::getServerConfigImpl();
         if (opts.publication_database != NOTHING) {
             object backend = getPublicationBackend();
             config.sftp_factory_callback = hash<auto> sub(hash<Qore::Ssh::SftpSessionInfo> info) {

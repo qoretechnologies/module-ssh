@@ -1072,7 +1072,11 @@ Required coverage:
   - current behavior:
     - returns live `Qore::Ssh::SshServer` objects
     - projects typed `SshServerConfig` and `SshListenerConfig` hashes
-      through `getServerConfig()` and `getListenerConfig()`
+      through `getServerConfig()` and `getListenerConfig()`; `getServerConfig()`
+      has the authentication provider and options, so it refuses code that may
+      not read the connection's secrets (qore#8544), and the connection's own
+      code creates its server with the private `getServerConfigImpl()`, which
+      subclasses override
     - supports command-service virtualization through
       `command_backend.handle(hash<SshCommandRequest>)` when
       `command_callback` is not set explicitly

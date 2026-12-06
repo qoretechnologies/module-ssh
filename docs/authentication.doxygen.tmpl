@@ -71,6 +71,16 @@ VirtualSshAuthProvider provider(<VirtualSshAuthProviderOptions>{
     Each method section supports @c allowed_usernames / @c denied_usernames
     filtering and an optional @c validator callback for app-level logic.
 
+    The options of the provider, with the users' passwords, are a secret of the provider: restricted or sandboxed
+    code that did not create the provider cannot read them
+    (@ref SshServerAuthProvider::VirtualSshAuthProvider::getOptions() "getOptions()" raises
+    \c SENSITIVE-MEMBER-ACCESS).  In the same way, such code cannot read the server configuration of an SSH server
+    connection that it did not create, which has the connection's authentication provider and options
+    (@ref SshServerConnections::AbstractSshServerConnection::getServerConfig() "getServerConfig()"); it uses the
+    server that the connection creates.  The connection's \c auth, \c auth_provider, \c auth_callback and
+    \c auth_config options are sensitive: the information of the connection shown without passwords leaves them out.
+    Lending a provider object itself lends its use: code that is given it can authenticate with it.
+
     @subsection sshauthpubkey Public-Key Authentication Example
 
     @code{.py}

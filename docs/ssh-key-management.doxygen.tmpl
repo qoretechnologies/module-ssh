@@ -132,6 +132,16 @@ SshKey pub = SshKey::readPublicKeyString(b64, SSH_KEYTYPE_ED25519);
 binary blob = key.getPublicKeyBlob();
     @endcode
 
+    @subsection sshkeysecrets The Private Key Is a Secret
+
+    The private key of an @ref Qore::Ssh::SshKey "SshKey" is a secret of the object (see
+    @ref Qore::SandboxManager::checkSecretRead() "SandboxManager::checkSecretRead()"): restricted or sandboxed code
+    that did not create the key object cannot export the private key with
+    @ref Qore::Ssh::SshKey::getPrivateKeyString() "getPrivateKeyString()" or
+    @ref Qore::Ssh::SshKey::writePrivateKeyFile() "writePrivateKeyFile()" (\c SENSITIVE-MEMBER-ACCESS), also from a
+    copy, which keeps the creator of the key that it copies.  Such code can still use the key and read its public
+    values (the public key, the fingerprint and the key information).
+
     @section sshkeyinspection Key Inspection
 
     Inspect key properties:
