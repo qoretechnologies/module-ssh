@@ -1434,6 +1434,7 @@ class SshServerTest inherits QUnit::Test {
     testAcceptInterrupt() {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         # the host key files of the test configuration are read
         sm.setFilesystemDefaultPolicy(True);
         Program p(PO_NEW_STYLE);

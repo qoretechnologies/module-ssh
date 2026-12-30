@@ -349,6 +349,7 @@ string sub startProviderServer(string mode, string value) {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(False);
         sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
         assertEq("ok", p.callFunction("startProviderServer", "text", key_text));
     }
@@ -483,6 +484,7 @@ string sub startServer(string hk) {
         sm.setFilesystemDefaultPolicy(True);    # allow FS so the host key loads
         sm.addNetworkAllowedIPRange("0.0.0.0/32");
         sm.addNetworkDeniedIPRange("0.0.0.0/32");   # the denial overrides the allowed address
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
         assertThrows("NETWORK-ACCESS-DENIED", "denied by security policy \\(private/blocked network\\)",
             sub() { p.callFunction("startServer", host_key); });
@@ -518,6 +520,7 @@ string sub startServer(string hk) {
         sm.setFilesystemDefaultPolicy(True);
         sm.addNetworkAllowedIPRange("127.0.0.1/32");
         sm.addNetworkDeniedIPRange("10.0.0.0/8");   # denies a range that excludes 127.0.0.1
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
         assertEq("ok", p.callFunction("startServer", host_key),
             "a denied range not covering the bind address must let the listener start");
@@ -551,6 +554,7 @@ string sub acceptBlock(string hk) {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);    # allow FS so the server can start
         sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
 
         string err = "";
