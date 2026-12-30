@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - the children run in the execution mode of the parent
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires ssh
+%requires FsUtil
+%requires QUnit
+
+%exec-class ListenerAddressTest
+
+#! The address that a listener of an SSH server is bound to
+/** Each case runs in a child process with a stand-in for the host name lookup; only loopback addresses are used
+*/
+public class ListenerAddressTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        string module_dir;
+
+        #! the names of the execution modes for the children
+        const Modes = {
+            int(EM_AST): "ast",
+            int(EM_IR): "ir",
+            int(EM_JIT): "jit",
+            int(EM_TIERED): "tiered",
+        };
+
+        const Dir = get_script_dir() + DirSep + "listener-address";
+    }
+
+    constructor() : QUnit::Test("ListenerAddressTest", "1.0", \ARGV) {
+        module_dir = (dirname(get_module_hash().ssh.filename), ENV.QORE_MODULE_DIR ?? "").join(":");
+        addTestCase("a listener is bound to the address that was checked", \checkedTest());
+        addTestCase("each address of a name is checked", \deniedTest());
+        addTestCase("addresses", \numericTest());
+        addTestCase("without a sandbox", \unrestrictedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (PlatformOS != "Linux") {
+            return;
+        }
+        int rc;
+        string out = backquote(sprintf("cc -shared -fPIC -o %s/answers.so %s/answers.c -ldl -lpthread 2>&1",
+            dir.path, Dir), \rc);
+        assertEq(0, rc, "the stand-in for the lookup is compiled: " + out);
+    }
+
+    #! starts a listener in a child process
+    /** @param address the bind address
+        @param sandbox "none", "allow", or an address that is denied
+        @param expected the loopback addresses that accept a connection, or the exception
+        @param lookups the number of lookups of the name
+    */
+    private check(string address, string sandbox, string expected, int lookups) {
+        if (PlatformOS != "Linux") {
+            testSkip("the stand-in for the lookup and the loopback addresses need Linux");
+        }
+        int rc;
+        string label = address + ", " + sandbox;
+        list<string> out = backquote(sprintf("LD_PRELOAD=%s/answers.so QORE_MODULE_DIR='%s' timeout -k 5 120 %s -b "
+            "--exec-mode=%s %s/child.q %s/data/ssh_host_ed25519_key %s %s 2>&1", dir.path, module_dir, QORE_ARGV[0],
+            Modes{int((new Program(PO_MODERN)).getExecMode())}, Dir, get_script_dir(), address, sandbox), \rc).split("\n");
+        assertEq(("RESULT " + expected,), (select out, $1 != "" && $1 !~ /^LOOKUP /), label);
+        assertEq(0, rc, label + ": exit code");
+        assertEq(lookups, (select out, $1 =~ /^LOOKUP /).size(), label + ": lookups");
+    }
+
+    checkedTest() {
+        # the name is looked up once, for the check
+        check("listener.test", "allow", "127.0.0.1", 1);
+        check("same.test", "allow", "127.0.0.1", 1);
+    }
+
+    deniedTest() {
+        # the second address of the name is one for documentation, which is never bound; a policy with denied addresses
+        # allows loopback addresses
+        check("mixed.test", "192.0.2.1", "NETWORK-ACCESS-DENIED", 1);
+        check("listener.test", "192.0.2.1", "127.0.0.1", 1);
+    }
+
+    numericTest() {
+        check("127.0.0.2", "allow", "127.0.0.2", 0);
+        check("192.0.2.1", "192.0.2.1", "NETWORK-ACCESS-DENIED", 0);
+        check("0.0.0.0", "allow", "127.0.0.1,127.0.0.2,127.0.0.3", 0);
+    }
+
+    unrestrictedTest() {
+        check("listener.test", "none", "127.0.0.1", 1);
+        check("127.0.0.3", "none", "127.0.0.3", 0);
+        check("0.0.0.0", "none", "127.0.0.1,127.0.0.2,127.0.0.3", 0);
+    }
+}

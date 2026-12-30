@@ -103,6 +103,9 @@ hashdecl Qore::Ssh::SshListenerConfig {
     //! listener name
     string name;
     //! bind address for the listener
+    /** The listener is bound to the first address of a host name.  In a sandbox, each address of the name is checked
+        against the network policy, and the listener is bound to the address that was checked.
+    */
     string bind_address;
     //! TCP port for the listener
     int port;
