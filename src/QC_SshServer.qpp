@@ -169,6 +169,7 @@ static std::string ssh_socket_address_to_string(const sockaddr_storage& addr) {
             }
             return std::string(buf);
         case AF_INET6:
+            // without the scope of a link-local address
             if (!inet_ntop(AF_INET6, &(reinterpret_cast<const sockaddr_in6*>(&addr)->sin6_addr), buf, sizeof(buf))) {
                 return std::string();
             }
@@ -804,6 +805,10 @@ struct SshIpAddress {
     bool parse(const std::string& str) {
         // the functions used stop at a zero byte
         if (str.find('\0') != std::string::npos) {
+            return false;
+        }
+        // inet_pton() takes a scope on some systems, such as macOS
+        if (str.find('%') != std::string::npos) {
             return false;
         }
         mapped = false;
