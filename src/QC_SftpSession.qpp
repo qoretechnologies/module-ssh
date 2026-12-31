@@ -686,7 +686,7 @@ static bool ssh_sftp_get_hash_string(const QoreHashNode* h, const char* key, std
     return true;
 }
 
-//! Returns a copy of the metadata of a request, or a new hash if it has none; nullptr if an exception was raised
+// Returns a copy of the metadata of a request, or a new hash if it has none; nullptr if an exception was raised
 static QoreHashNode* ssh_sftp_copy_metadata(const QoreHashNode* request, ExceptionSink* xsink) {
     QoreCheckedValueHolder holder(xsink);
     const QoreHashNode* metadata = holder.resolveOrNothing<const QoreHashNode>(request->getKeyValue("metadata"),

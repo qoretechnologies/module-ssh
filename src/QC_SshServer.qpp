@@ -404,7 +404,7 @@ static bool ssh_get_optional_bool(const QoreHashNode* h, const char* key, bool d
     return true;
 }
 
-//! Returns a configuration value that can be missing; raises an exception if it is set and has another type
+// Returns a configuration value that can be missing; raises an exception if it is set and has another type
 template<typename T>
 static T* ssh_get_config_value(QoreCheckedValueHolder& holder, const QoreHashNode* h, const char* key,
         const char* err) {
@@ -412,16 +412,25 @@ static T* ssh_get_config_value(QoreCheckedValueHolder& holder, const QoreHashNod
     return v.isNothing() ? nullptr : holder.resolve<T>(v, err, "the \"%s\" configuration key", key);
 }
 
-//! Returns a callable configuration value, or nullptr if the value has another type
-static const ResolvedCallReferenceNode* ssh_get_callable(const QoreValue v) {
+// Returns the path policy callback of an SFTP configuration, or nullptr if there is none
+// Any other value raises an exception: it must never be read as "no callback".
+static const ResolvedCallReferenceNode* ssh_get_path_policy_callback(const QoreHashNode* sftp_config, const char* err,
+        ExceptionSink* xsink) {
+    QoreValue v = sftp_config->getKeyValue("path_policy_callback");
     qore_type_t t = v.getType();
-    return t == NT_FUNCREF || t == NT_RUNTIME_CLOSURE ? v.get<const ResolvedCallReferenceNode>() : nullptr;
+    if (t == NT_FUNCREF || t == NT_RUNTIME_CLOSURE) {
+        return v.get<const ResolvedCallReferenceNode>();
+    }
+    if (!v.isNothing()) {
+        xsink->raiseException(err,
+            "the \"sftp_config.path_policy_callback\" configuration key must be a closure or call reference");
+    }
+    return nullptr;
 }
 
-//! Returns a copy of a server configuration that holds the listeners and the SFTP configuration themselves
-/** The configuration is checked once, when the server is created, and used later: the hashes that were checked are the
-    ones that are used.
-*/
+// Returns a copy of a server configuration that holds the listeners and the SFTP configuration themselves
+// The configuration is checked once, when the server is created, and used later: the hashes that were checked are the
+// ones that are used.
 static QoreHashNode* ssh_copy_server_config(const QoreHashNode* config, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> rv(config->copy(), xsink);
 
@@ -713,11 +722,8 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
             return;
         }
 
-        const ResolvedCallReferenceNode* path_policy_callback
-            = ssh_get_callable(sftp_config->getKeyValue("path_policy_callback"));
-        if (sftp_config->getKeyValue("path_policy_callback").getType() != NT_NOTHING && !path_policy_callback) {
-            xsink->raiseException("SSHSERVER-CONFIG-ERROR",
-                "the \"sftp_config.path_policy_callback\" configuration key must be a closure or call reference");
+        ssh_get_path_policy_callback(sftp_config, "SSHSERVER-CONFIG-ERROR", xsink);
+        if (*xsink) {
             return;
         }
 
@@ -786,58 +792,99 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
     ssh_validate_logger(logger, "SSHSERVER-CONFIG-ERROR", xsink);
 }
 
-struct SshCidrEntry {
-    uint32_t addr;
-    uint32_t mask;
+// An IPv4 or IPv6 address in network byte order; an IPv4-mapped IPv6 address is read as the IPv4 address
+struct SshIpAddress {
+    unsigned char data[16] = {};
+    //! the length of the address in bits: 32 or 128
+    unsigned bits = 0;
+    //! the address was written in the IPv4-mapped form
+    bool mapped = false;
+
+    //! Reads a numeric address without a scope; returns false if it is not valid
+    bool parse(const std::string& str) {
+        // the functions used stop at a zero byte
+        if (str.find('\0') != std::string::npos) {
+            return false;
+        }
+        mapped = false;
+        if (inet_pton(AF_INET, str.c_str(), data) == 1) {
+            bits = 32;
+            return true;
+        }
+        struct in6_addr in6;
+        if (inet_pton(AF_INET6, str.c_str(), &in6) != 1) {
+            return false;
+        }
+        static_assert(sizeof(in6) == sizeof(data), "unexpected size of an IPv6 address");
+        if (IN6_IS_ADDR_V4MAPPED(&in6)) {
+            memcpy(data, reinterpret_cast<const unsigned char*>(&in6) + 12, 4);
+            bits = 32;
+            mapped = true;
+            return true;
+        }
+        memcpy(data, &in6, sizeof(data));
+        bits = 128;
+        return true;
+    }
 };
 
-static bool ssh_parse_ipv4(const std::string& ip_str, uint32_t& addr) {
-    struct in_addr in;
-    if (inet_pton(AF_INET, ip_str.c_str(), &in) != 1) {
-        return false;
+// An entry of a list of client addresses: an address or a range in CIDR notation
+struct SshCidrEntry {
+    SshIpAddress addr;
+    //! the number of leading bits that are compared
+    unsigned prefix_len = 0;
+
+    //! Returns true if the address is in the range; an IPv4 address is only in IPv4 ranges
+    bool contains(const SshIpAddress& ip) const {
+        if (ip.bits != addr.bits) {
+            return false;
+        }
+        assert(prefix_len <= addr.bits);
+        unsigned bytes = prefix_len / 8;
+        if (memcmp(ip.data, addr.data, bytes)) {
+            return false;
+        }
+        unsigned rest = prefix_len % 8;
+        return !rest || !((ip.data[bytes] ^ addr.data[bytes]) >> (8 - rest));
     }
-    addr = ntohl(in.s_addr);
-    return true;
-}
+};
 
 static bool ssh_parse_cidr(const std::string& cidr, SshCidrEntry& entry) {
     size_t slash = cidr.find('/');
+    if (!entry.addr.parse(cidr.substr(0, slash))) {
+        return false;
+    }
     if (slash == std::string::npos) {
-        // Bare IP address — /32 mask
-        if (!ssh_parse_ipv4(cidr, entry.addr)) {
-            return false;
-        }
-        entry.mask = 0xffffffff;
+        // an address without a prefix length stands for itself
+        entry.prefix_len = entry.addr.bits;
         return true;
     }
-    std::string ip_part = cidr.substr(0, slash);
-    std::string mask_part = cidr.substr(slash + 1);
-    if (!ssh_parse_ipv4(ip_part, entry.addr)) {
+    // the prefix length of an IPv4-mapped range counts the bits of the IPv6 address
+    unsigned written_bits = entry.addr.mapped ? 128 : entry.addr.bits;
+    std::string prefix = cidr.substr(slash + 1);
+    // only decimal digits are a prefix length: one or two for IPv4, one to three for IPv6
+    if (prefix.empty() || prefix.size() > (written_bits == 32 ? 2 : 3)
+            || prefix.find_first_not_of("0123456789") != std::string::npos) {
         return false;
     }
-    // only one or two decimal digits are a prefix length
-    if (mask_part.empty() || mask_part.size() > 2
-            || mask_part.find_first_not_of("0123456789") != std::string::npos) {
+    unsigned prefix_len = static_cast<unsigned>(atoi(prefix.c_str()));
+    if (prefix_len > written_bits) {
         return false;
     }
-    int prefix_len = atoi(mask_part.c_str());
-    if (prefix_len > 32) {
-        return false;
+    if (entry.addr.mapped) {
+        // a shorter prefix would be a range of IPv6 addresses that are not IPv4-mapped
+        if (prefix_len < 96) {
+            return false;
+        }
+        prefix_len -= 96;
     }
-    entry.mask = prefix_len == 0 ? 0 : ~((1u << (32 - prefix_len)) - 1);
-    entry.addr &= entry.mask;
+    entry.prefix_len = prefix_len;
     return true;
 }
 
-static bool ssh_ip_matches_cidr_list(const std::string& ip, const std::vector<SshCidrEntry>& list) {
-    uint32_t addr = 0;
-    // an IPv4 client that is connected to an IPv6 socket has an IPv4-mapped address
-    static const std::string mapped("::ffff:");
-    if (!ssh_parse_ipv4(ip.compare(0, mapped.size(), mapped) ? ip : ip.substr(mapped.size()), addr)) {
-        return false;
-    }
+static bool ssh_ip_matches_cidr_list(const SshIpAddress& ip, const std::vector<SshCidrEntry>& list) {
     for (const auto& entry : list) {
-        if ((addr & entry.mask) == entry.addr) {
+        if (entry.contains(ip)) {
             return true;
         }
     }
@@ -860,7 +907,7 @@ static std::vector<SshCidrEntry> ssh_parse_cidr_list(const QoreListNode* list, c
         }
         QoreStringValueHelper entry_str(entry_val);
         SshCidrEntry entry;
-        if (!ssh_parse_cidr(entry_str->c_str(), entry)) {
+        if (!ssh_parse_cidr(std::string(entry_str->c_str(), entry_str->size()), entry)) {
             xsink->raiseException("SSHLISTENER-CONFIG-ERROR",
                 "invalid CIDR entry \"%s\" in \"%s\" at index %zu", entry_str->c_str(), field_name, i);
             return {};
@@ -2095,8 +2142,16 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex);
             const auto& listener = listener_states[static_cast<size_t>(selected_listener_index)];
-            if (!listener.denied_addresses.empty()
-                    && ssh_ip_matches_cidr_list(remote_address, listener.denied_addresses)) {
+            SshIpAddress client;
+            if ((!listener.denied_addresses.empty() || !listener.allowed_addresses.empty())
+                    && !client.parse(remote_address)) {
+                logWarn("listener \"" + selected_listener_name + "\" rejected connection from an address that cannot "
+                    "be compared with the client address lists");
+                ssh_disconnect(session);
+                ssh_free(session);
+                return 0;
+            }
+            if (ssh_ip_matches_cidr_list(client, listener.denied_addresses)) {
                 logWarn("listener \"" + selected_listener_name + "\" rejected connection from denied address "
                     + remote_address);
                 ssh_disconnect(session);
@@ -2104,7 +2159,7 @@ public:
                 return 0;
             }
             if (!listener.allowed_addresses.empty()
-                    && !ssh_ip_matches_cidr_list(remote_address, listener.allowed_addresses)) {
+                    && !ssh_ip_matches_cidr_list(client, listener.allowed_addresses)) {
                 logWarn("listener \"" + selected_listener_name + "\" rejected connection from non-allowed address "
                     + remote_address);
                 ssh_disconnect(session);
@@ -2305,8 +2360,9 @@ public:
             return nullptr;
         }
         const ResolvedCallReferenceNode* path_policy_callback
-            = sftp_config ? ssh_get_callable(sftp_config->getKeyValue("path_policy_callback")) : nullptr;
+            = sftp_config ? ssh_get_path_policy_callback(sftp_config, "SSHSERVER-SFTP-ERROR", xsink) : nullptr;
         if (!path_policy_callback) {
+            // no callback, or an exception was raised
             return nullptr;
         }
 

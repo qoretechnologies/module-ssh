@@ -664,6 +664,7 @@ class SshServerTest inherits QUnit::Test {
         addTestCase("constructor checks the client address lists", \testAddressListEntries());
         addTestCase("the client address lists are applied", \testAddressLists());
         addTestCase("the client address lists apply to IPv4-mapped addresses", \testAddressListsMapped());
+        addTestCase("the client address lists apply to IPv6 addresses", \testAddressListsIpv6());
         addTestCase("the types of the callback results are checked", \testCallbackResultTypes());
         addTestCase("the type of the backend openRead data is checked", \testOpenReadDataTypes());
         addTestCase("server logger roundtrip", \testServerLogger());
@@ -1164,7 +1165,7 @@ class SshServerTest inherits QUnit::Test {
         return config;
     }
 
-    private string makeSshClientCommand(int port) {
+    private string makeSshClientCommand(int port, string host = "127.0.0.1") {
         return sprintf("/usr/bin/ssh"
             + " -o BatchMode=yes"
             + " -o PreferredAuthentications=none"
@@ -1177,8 +1178,8 @@ class SshServerTest inherits QUnit::Test {
             + " -o LogLevel=ERROR"
             + " -o ConnectTimeout=5"
             + " -p %d"
-            + " nobody@127.0.0.1 true"
-            + " >/dev/null 2>&1", port);
+            + " nobody@%s true"
+            + " >/dev/null 2>&1", port, host);
     }
 
     private string prepareClientPrivateKeyFile() {
@@ -1414,7 +1415,10 @@ class SshServerTest inherits QUnit::Test {
         # an entry that is not valid is refused, also when it follows a valid one
         list<string> invalid = (
             "host.example", "10.0.0", "10.0.0.256", "10.0.0.0/", "10.0.0.0/abc", "10.0.0.0/8x", "10.0.0.0/-1",
-            "10.0.0.0/+8", "10.0.0.0/33", "10.0.0.0/8/8", "2001:db8::1", "",
+            "10.0.0.0/+8", "10.0.0.0/33", "10.0.0.0/8/8", "10.0.0.1 ", "10.0.0.1\0", "",
+            "2001:db8", "2001:db8:::1", "2001:db8::g", "[2001:db8::1]", "fe80::1%lo", "2001:db8::/", "2001:db8::/x",
+            "2001:db8::/-1", "2001:db8::/+1", "2001:db8::/129", "2001:db8::/0032", "2001:db8::/32/32",
+            "2001:db8::/32 ", "::ffff:10.0.0.0/8", "::ffff:10.0.0.0/95", "::ffff:10.0.0.0/129",
         );
         foreach string entry in (invalid) {
             list<string> entries = ("127.0.0.1", entry);
@@ -1426,17 +1430,19 @@ class SshServerTest inherits QUnit::Test {
             }, NOTHING, sprintf("denied: %y", entry));
         }
 
-        list<string> valid = ("127.0.0.1", "10.0.0.0/8", "192.168.1.1/32", "0.0.0.0/0");
+        list<string> valid = ("127.0.0.1", "10.0.0.0/8", "192.168.1.1/32", "0.0.0.0/0", "2001:db8::1", "2001:db8::/32",
+            "2001:DB8::/128", "::/0", "::ffff:10.0.0.1", "::ffff:10.0.0.0/96", "::ffff:10.0.0.0/104",
+            "::ffff:10.0.0.1/128");
         Qore::Ssh::SshServer server(getAddressConfig(valid, valid));
         assertEq(1, server.getStatus().listener_count);
     }
 
-    #! returns True if a client that connects from 127.0.0.1 is let in
-    private bool acceptsClient(hash<SshServerConfig> config) {
+    #! returns True if a client that connects from the loopback address given is let in
+    private bool acceptsClient(hash<SshServerConfig> config, string host = "127.0.0.1") {
         Qore::Ssh::SshServer server(config);
         server.start();
         on_exit server.stop();
-        Counter done = startClient(makeSshClientCommand(server.getStatus().listeners[0].bound_port));
+        Counter done = startClient(makeSshClientCommand(server.getStatus().listeners[0].bound_port, host));
         *hash<SshSessionInfo> info = server.acceptSessionInfo(5000);
         assertEq(0, done.waitForZero(10s), "SSH client process completed");
         return exists info;
@@ -1461,7 +1467,18 @@ class SshServerTest inherits QUnit::Test {
         assertFalse(acceptsClient(getAddressConfig(("127.0.0.0/8",), ("127.0.0.1/32",))), "allowed and denied");
     }
 
+    #! skips the test case if this host has no IPv6 socket with the address given: only a socket of the test decides
+    private requireBind(string address) {
+        try {
+            Socket s();
+            s.bindINET(address, "0", True, AF_INET6, SOCK_STREAM);
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("this host has no IPv6 socket for %s: %s", address, ex.err));
+        }
+    }
+
     testAddressListsMapped() {
+        requireBind("::ffff:127.0.0.1");
         # an IPv6 socket that has the loopback address 127.0.0.1
         hash<SshServerConfig> allowed = getAddressConfig(("127.0.0.0/8",));
         allowed.listeners[0].bind_address = "::ffff:127.0.0.1";
@@ -1469,6 +1486,45 @@ class SshServerTest inherits QUnit::Test {
         hash<SshServerConfig> denied = getAddressConfig(NOTHING, ("127.0.0.1",));
         denied.listeners[0].bind_address = "::ffff:127.0.0.1";
         assertFalse(acceptsClient(denied), "denied");
+        # entries in the IPv4-mapped form are IPv4 ranges, and an IPv4 client is in no IPv6 range
+        denied.listeners[0].denied_addresses = ("::ffff:127.0.0.0/104",);
+        assertFalse(acceptsClient(denied), "denied with a mapped range");
+        denied.listeners[0].denied_addresses = ("::/0", "::1");
+        assertTrue(acceptsClient(denied), "not in an IPv6 range");
+        allowed.listeners[0].allowed_addresses = ("::/0",);
+        assertFalse(acceptsClient(allowed), "not allowed by an IPv6 range");
+    }
+
+    testAddressListsIpv6() {
+        # an IPv4 client with IPv6 entries, also on an IPv4 socket
+        assertFalse(acceptsClient(getAddressConfig(("::/0",))), "IPv4 client, IPv6 allow list");
+        assertTrue(acceptsClient(getAddressConfig(NOTHING, ("::/0",))), "IPv4 client, IPv6 deny list");
+        assertTrue(acceptsClient(getAddressConfig(("::ffff:127.0.0.1",))), "IPv4 client, mapped entry");
+
+        requireBind("::1");
+        # each row: the allow list, the deny list, whether the client ::1 is let in
+        list<hash<auto>> rows = (
+            {"in": True},
+            {"allowed": ("::1",), "in": True},
+            {"allowed": ("::2", "0:0:0:0:0:0:0:1/128"), "in": True},
+            {"allowed": ("::/126",), "in": True},
+            {"allowed": ("::/0",), "in": True},
+            {"allowed": ("::2",), "in": False},
+            {"allowed": ("::2/127",), "in": False},
+            {"allowed": ("8000::/1",), "in": False},
+            {"allowed": ("2001:db8::/32",), "in": False},
+            {"allowed": ("0.0.0.0/0", "::ffff:0.0.0.0/96"), "in": False},
+            {"denied": ("::1",), "in": False},
+            {"denied": ("::/64",), "in": False},
+            {"denied": ("::2/127", "8000::/1", "2001:db8::/32"), "in": True},
+            {"denied": ("0.0.0.0/0",), "in": True},
+            {"allowed": ("::/64",), "denied": ("::1",), "in": False},
+        );
+        foreach hash<auto> row in (rows) {
+            hash<SshServerConfig> config = getAddressConfig(row.allowed, row.denied);
+            config.listeners[0].bind_address = "::1";
+            assertEq(row."in", acceptsClient(config, "::1"), sprintf("%y", row));
+        }
     }
 
     testCallbackResultTypes() {

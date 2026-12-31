@@ -183,6 +183,26 @@ class MyAuthProvider inherits AbstractSshAuthProvider {
     Attach the provider to the server through
     @ref Qore::Ssh::SshServerConfig "SshServerConfig.auth_provider".
 
+    @section ssh_client_address_lists Client Address Lists
+
+    The \c allowed_addresses and \c denied_addresses lists of a listener are checked when a client connects, before the
+    key exchange. A client in the deny list is refused; if there is an allow list, a client that is not in it is refused
+    as well. The deny list wins.
+
+    |!Entry|!Clients
+    |\c "192.0.2.7"|this IPv4 address
+    |\c "192.0.2.0/24"|an IPv4 range; the prefix length is 0 to 32
+    |\c "2001:db8::7"|this IPv6 address
+    |\c "2001:db8::/32"|an IPv6 range; the prefix length is 0 to 128
+    |\c "::ffff:192.0.2.0/120"|the same as \c "192.0.2.0/24"; the prefix length of an IPv4-mapped range is 96 to 128
+
+    - A server with any other entry, such as a host name or an address with a scope (\c "fe80::1%eth0"), is refused with
+      an \c SSHLISTENER-CONFIG-ERROR exception.
+    - An IPv4 client that is connected to an IPv6 socket has an IPv4-mapped address and counts as an IPv4 client. It is
+      never in an IPv6 range, also not in \c "::/0"; to cover all clients, give \c "0.0.0.0/0" and \c "::/0".
+    - The scope of a client with a link-local address is not compared.
+    - If the listener has one of the lists, a client whose address cannot be read is refused.
+
     @section sshauthlogging Authentication Logging
 
     When a @c LoggerInterface is attached (via
