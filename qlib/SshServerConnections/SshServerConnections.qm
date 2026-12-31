@@ -115,8 +115,10 @@ module SshServerConnections {
     - @c allowed_kex (@c *string) -- comma-separated list of permitted key-exchange algorithms
     - @c allowed_macs (@c *string) -- comma-separated list of permitted MAC algorithms
     - @c allowed_hostkey_algorithms (@c *string) -- comma-separated list of permitted host-key algorithms
-    - @c allowed_addresses (@c *list&lt;string&gt;) -- CIDR or bare IP allow list
-    - @c denied_addresses (@c *list&lt;string&gt;) -- CIDR or bare IP deny list
+    - @c allowed_addresses (@c *list&lt;string&gt;) -- allow list of IPv4 or IPv6 addresses, or
+      ranges in CIDR notation
+    - @c denied_addresses (@c *list&lt;string&gt;) -- deny list of IPv4 or IPv6 addresses, or
+      ranges in CIDR notation
 
     @section sshserverconnectionsexample Minimal Working Example
 

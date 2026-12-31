@@ -137,9 +137,13 @@ hashdecl Qore::Ssh::SshListenerConfig {
     *string allowed_macs;
     //! optional comma-separated list of allowed host key algorithms
     *string allowed_hostkey_algorithms;
-    //! optional list of allowed client addresses in CIDR notation
+    //! optional list of allowed client addresses: IPv4 or IPv6 addresses, or ranges in CIDR notation
+    /** Each entry must be valid, or the server cannot be created; see @ref ssh_client_address_lists.
+    */
     *list<string> allowed_addresses;
-    //! optional list of denied client addresses in CIDR notation
+    //! optional list of denied client addresses: IPv4 or IPv6 addresses, or ranges in CIDR notation
+    /** Each entry must be valid, or the server cannot be created; see @ref ssh_client_address_lists.
+    */
     *list<string> denied_addresses;
     //! optional pre-authentication banner message
     *string auth_banner;

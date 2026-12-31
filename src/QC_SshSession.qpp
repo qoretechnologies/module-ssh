@@ -414,7 +414,11 @@ public:
             return accept(partial, xsink);
         }
 
-        return reject(typed_decision->getKeyValue("allowed_auth_methods").get<QoreListNode>(), xsink);
+        QoreCheckedValueHolder methods_holder(xsink);
+        const QoreListNode* methods = methods_holder.resolveOrNothing<const QoreListNode>(
+            typed_decision->getKeyValue("allowed_auth_methods"), "SSHAUTHCONTEXT-DECISION-ERROR",
+            "the \"allowed_auth_methods\" decision key");
+        return *xsink ? -1 : reject(methods, xsink);
     }
 
     QoreHashNode* info;
@@ -1044,7 +1048,12 @@ public:
             return nullptr;
         }
 
-        const QoreHashNode* sftp_policy = session_info->getKeyValue("sftp_policy").get<QoreHashNode>();
+        QoreCheckedValueHolder sftp_policy_holder(xsink);
+        const QoreHashNode* sftp_policy = sftp_policy_holder.resolveOrNothing<const QoreHashNode>(
+            session_info->getKeyValue("sftp_policy"), "SSHSESSION-STATE-ERROR", "the session SFTP policy");
+        if (*xsink) {
+            return nullptr;
+        }
         if (!ssh_policy_mode_enabled(sftp_policy)) {
             xsink->raiseException("SSHSESSION-STATE-ERROR",
                 "cannot wait for SFTP requests when the session SFTP policy is disabled");

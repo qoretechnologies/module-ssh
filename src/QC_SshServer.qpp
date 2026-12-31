@@ -169,6 +169,7 @@ static std::string ssh_socket_address_to_string(const sockaddr_storage& addr) {
             }
             return std::string(buf);
         case AF_INET6:
+            // without the scope of a link-local address
             if (!inet_ntop(AF_INET6, &(reinterpret_cast<const sockaddr_in6*>(&addr)->sin6_addr), buf, sizeof(buf))) {
                 return std::string();
             }
@@ -404,6 +405,67 @@ static bool ssh_get_optional_bool(const QoreHashNode* h, const char* key, bool d
     return true;
 }
 
+// Returns a configuration value that can be missing; raises an exception if it is set and has another type
+template<typename T>
+static T* ssh_get_config_value(QoreCheckedValueHolder& holder, const QoreHashNode* h, const char* key,
+        const char* err) {
+    QoreValue v = h ? h->getKeyValue(key) : QoreValue();
+    return v.isNothing() ? nullptr : holder.resolve<T>(v, err, "the \"%s\" configuration key", key);
+}
+
+// Returns the path policy callback of an SFTP configuration, or nullptr if there is none
+// Any other value raises an exception: it must never be read as "no callback".
+static const ResolvedCallReferenceNode* ssh_get_path_policy_callback(const QoreHashNode* sftp_config, const char* err,
+        ExceptionSink* xsink) {
+    QoreValue v = sftp_config->getKeyValue("path_policy_callback");
+    qore_type_t t = v.getType();
+    if (t == NT_FUNCREF || t == NT_RUNTIME_CLOSURE) {
+        return v.get<const ResolvedCallReferenceNode>();
+    }
+    if (!v.isNothing()) {
+        xsink->raiseException(err,
+            "the \"sftp_config.path_policy_callback\" configuration key must be a closure or call reference");
+    }
+    return nullptr;
+}
+
+// Returns a copy of a server configuration that holds the listeners and the SFTP configuration themselves
+// The configuration is checked once, when the server is created, and used later: the hashes that were checked are the
+// ones that are used.
+static QoreHashNode* ssh_copy_server_config(const QoreHashNode* config, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(config->copy(), xsink);
+
+    QoreCheckedValueHolder listeners_holder(xsink);
+    const QoreListNode* listeners = ssh_get_config_value<const QoreListNode>(listeners_holder, config, "listeners",
+        "SSHSERVER-CONFIG-ERROR");
+    if (*xsink) {
+        return nullptr;
+    }
+    if (listeners) {
+        ReferenceHolder<QoreListNode> l(new QoreListNode(hashdeclSshListenerConfig->getTypeInfo(false)), xsink);
+        for (size_t i = 0, e = listeners->size(); i < e; ++i) {
+            if (i && !(i % 100) && qore_check_cancel(xsink, "copying SSH listener configurations")) {
+                return nullptr;
+            }
+            QoreCheckedValueHolder listener_holder(xsink);
+            const QoreHashNode* listener = listener_holder.resolve<const QoreHashNode>(listeners->retrieveEntry(i),
+                "SSHLISTENER-CONFIG-ERROR", "listener configuration entry %zu", i);
+            if (!listener || l->push(listener->refSelf(), xsink)) {
+                return nullptr;
+            }
+        }
+        rv->setKeyValue("listeners", l.release(), xsink);
+    }
+
+    QoreCheckedValueHolder sftp_holder(xsink);
+    const QoreHashNode* sftp_config = ssh_get_config_value<const QoreHashNode>(sftp_holder, config, "sftp_config",
+        "SSHSERVER-CONFIG-ERROR");
+    if (sftp_config) {
+        rv->setKeyValue("sftp_config", sftp_config->refSelf(), xsink);
+    }
+    return *xsink ? nullptr : rv.release();
+}
+
 static int ssh_listener_auth_methods_from_list(const QoreListNode* methods, ExceptionSink* xsink) {
     if (!methods) {
         return SSH_AUTH_METHOD_NONE | SSH_AUTH_METHOD_PASSWORD | SSH_AUTH_METHOD_PUBLICKEY
@@ -557,7 +619,13 @@ static void ssh_validate_listener_config(const QoreHashNode* listener, std::set<
         }
     }
 
-    (void)ssh_listener_auth_methods_from_list(listener->getKeyValue("enabled_auth_methods").get<QoreListNode>(), xsink);
+    QoreCheckedValueHolder methods_holder(xsink);
+    const QoreListNode* methods = ssh_get_config_value<const QoreListNode>(methods_holder, listener,
+        "enabled_auth_methods", "SSHLISTENER-CONFIG-ERROR");
+    if (*xsink) {
+        return;
+    }
+    (void)ssh_listener_auth_methods_from_list(methods, xsink);
 }
 
 static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink* xsink) {
@@ -571,7 +639,12 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
         return;
     }
 
-    const QoreListNode* listeners = config->getKeyValue("listeners").get<QoreListNode>();
+    QoreCheckedValueHolder listeners_holder(xsink);
+    const QoreListNode* listeners = ssh_get_config_value<const QoreListNode>(listeners_holder, config, "listeners",
+        "SSHSERVER-CONFIG-ERROR");
+    if (*xsink) {
+        return;
+    }
     if (!listeners || !listeners->size()) {
         xsink->raiseException("SSHSERVER-CONFIG-ERROR",
             "the \"listeners\" configuration key must be a non-empty list");
@@ -580,17 +653,22 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
 
     std::set<std::string> listener_names;
     for (size_t i = 0, e = listeners->size(); i < e; ++i) {
-        const QoreHashNode* listener = listeners->retrieveEntry(i).get<QoreHashNode>();
+        QoreCheckedValueHolder listener_holder(xsink);
+        const QoreHashNode* listener = listener_holder.resolve<const QoreHashNode>(listeners->retrieveEntry(i),
+            "SSHLISTENER-CONFIG-ERROR", "listener configuration entry %zu", i);
+        if (!listener) {
+            return;
+        }
         ssh_validate_listener_config(listener, listener_names, xsink);
         if (*xsink) {
             return;
         }
     }
 
-    const QoreObject* auth_provider = config->getKeyValue("auth_provider").get<QoreObject>();
-    if (config->getKeyValue("auth_provider").getType() != NT_NOTHING && !auth_provider) {
-        xsink->raiseException("SSHSERVER-CONFIG-ERROR",
-            "the \"auth_provider\" configuration key must be an object");
+    QoreCheckedValueHolder auth_provider_holder(xsink);
+    const QoreObject* auth_provider = ssh_get_config_value<const QoreObject>(auth_provider_holder, config,
+        "auth_provider", "SSHSERVER-CONFIG-ERROR");
+    if (*xsink) {
         return;
     }
     ssh_validate_auth_provider(auth_provider, "SSHSERVER-CONFIG-ERROR", xsink);
@@ -626,10 +704,10 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
         return;
     }
 
-    const QoreHashNode* sftp_config = config->getKeyValue("sftp_config").get<QoreHashNode>();
-    if (config->getKeyValue("sftp_config").getType() != NT_NOTHING && !sftp_config) {
-        xsink->raiseException("SSHSERVER-CONFIG-ERROR",
-            "the \"sftp_config\" configuration key must be a hash when present");
+    QoreCheckedValueHolder sftp_config_holder(xsink);
+    const QoreHashNode* sftp_config = ssh_get_config_value<const QoreHashNode>(sftp_config_holder, config,
+        "sftp_config", "SSHSERVER-CONFIG-ERROR");
+    if (*xsink) {
         return;
     }
     if (sftp_config) {
@@ -645,18 +723,15 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
             return;
         }
 
-        const ResolvedCallReferenceNode* path_policy_callback
-            = sftp_config->getKeyValue("path_policy_callback").get<const ResolvedCallReferenceNode>();
-        if (sftp_config->getKeyValue("path_policy_callback").getType() != NT_NOTHING && !path_policy_callback) {
-            xsink->raiseException("SSHSERVER-CONFIG-ERROR",
-                "the \"sftp_config.path_policy_callback\" configuration key must be a closure or call reference");
+        ssh_get_path_policy_callback(sftp_config, "SSHSERVER-CONFIG-ERROR", xsink);
+        if (*xsink) {
             return;
         }
 
-        const QoreHashNode* atomic_publish_policy = sftp_config->getKeyValue("atomic_publish_policy").get<QoreHashNode>();
-        if (sftp_config->getKeyValue("atomic_publish_policy").getType() != NT_NOTHING && !atomic_publish_policy) {
-            xsink->raiseException("SSHSERVER-CONFIG-ERROR",
-                "the \"sftp_config.atomic_publish_policy\" configuration key must be a hash when present");
+        QoreCheckedValueHolder atomic_publish_policy_holder(xsink);
+        const QoreHashNode* atomic_publish_policy = ssh_get_config_value<const QoreHashNode>(
+            atomic_publish_policy_holder, sftp_config, "atomic_publish_policy", "SSHSERVER-CONFIG-ERROR");
+        if (*xsink) {
             return;
         }
         if (atomic_publish_policy) {
@@ -709,54 +784,112 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
         }
     }
 
-    ssh_validate_logger(config->getKeyValue("logger").get<QoreObject>(), "SSHSERVER-CONFIG-ERROR", xsink);
+    QoreCheckedValueHolder logger_holder(xsink);
+    const QoreObject* logger = ssh_get_config_value<const QoreObject>(logger_holder, config, "logger",
+        "SSHSERVER-CONFIG-ERROR");
+    if (*xsink) {
+        return;
+    }
+    ssh_validate_logger(logger, "SSHSERVER-CONFIG-ERROR", xsink);
 }
 
-struct SshCidrEntry {
-    uint32_t addr;
-    uint32_t mask;
+// An IPv4 or IPv6 address in network byte order; an IPv4-mapped IPv6 address is read as the IPv4 address
+struct SshIpAddress {
+    unsigned char data[16] = {};
+    //! the length of the address in bits: 32 or 128
+    unsigned bits = 0;
+    //! the address was written in the IPv4-mapped form
+    bool mapped = false;
+
+    //! Reads a numeric address without a scope; returns false if it is not valid
+    bool parse(const std::string& str) {
+        // the functions used stop at a zero byte
+        if (str.find('\0') != std::string::npos) {
+            return false;
+        }
+        // inet_pton() takes a scope on some systems, such as macOS
+        if (str.find('%') != std::string::npos) {
+            return false;
+        }
+        mapped = false;
+        if (inet_pton(AF_INET, str.c_str(), data) == 1) {
+            bits = 32;
+            return true;
+        }
+        struct in6_addr in6;
+        if (inet_pton(AF_INET6, str.c_str(), &in6) != 1) {
+            return false;
+        }
+        static_assert(sizeof(in6) == sizeof(data), "unexpected size of an IPv6 address");
+        if (IN6_IS_ADDR_V4MAPPED(&in6)) {
+            memcpy(data, reinterpret_cast<const unsigned char*>(&in6) + 12, 4);
+            bits = 32;
+            mapped = true;
+            return true;
+        }
+        memcpy(data, &in6, sizeof(data));
+        bits = 128;
+        return true;
+    }
 };
 
-static bool ssh_parse_ipv4(const std::string& ip_str, uint32_t& addr) {
-    struct in_addr in;
-    if (inet_pton(AF_INET, ip_str.c_str(), &in) != 1) {
-        return false;
+// An entry of a list of client addresses: an address or a range in CIDR notation
+struct SshCidrEntry {
+    SshIpAddress addr;
+    //! the number of leading bits that are compared
+    unsigned prefix_len = 0;
+
+    //! Returns true if the address is in the range; an IPv4 address is only in IPv4 ranges
+    bool contains(const SshIpAddress& ip) const {
+        if (ip.bits != addr.bits) {
+            return false;
+        }
+        assert(prefix_len <= addr.bits);
+        unsigned bytes = prefix_len / 8;
+        if (memcmp(ip.data, addr.data, bytes)) {
+            return false;
+        }
+        unsigned rest = prefix_len % 8;
+        return !rest || !((ip.data[bytes] ^ addr.data[bytes]) >> (8 - rest));
     }
-    addr = ntohl(in.s_addr);
-    return true;
-}
+};
 
 static bool ssh_parse_cidr(const std::string& cidr, SshCidrEntry& entry) {
     size_t slash = cidr.find('/');
+    if (!entry.addr.parse(cidr.substr(0, slash))) {
+        return false;
+    }
     if (slash == std::string::npos) {
-        // Bare IP address — /32 mask
-        if (!ssh_parse_ipv4(cidr, entry.addr)) {
-            return false;
-        }
-        entry.mask = 0xffffffff;
+        // an address without a prefix length stands for itself
+        entry.prefix_len = entry.addr.bits;
         return true;
     }
-    std::string ip_part = cidr.substr(0, slash);
-    std::string mask_part = cidr.substr(slash + 1);
-    if (!ssh_parse_ipv4(ip_part, entry.addr)) {
+    // the prefix length of an IPv4-mapped range counts the bits of the IPv6 address
+    unsigned written_bits = entry.addr.mapped ? 128 : entry.addr.bits;
+    std::string prefix = cidr.substr(slash + 1);
+    // only decimal digits are a prefix length: one or two for IPv4, one to three for IPv6
+    if (prefix.empty() || prefix.size() > (written_bits == 32 ? 2 : 3)
+            || prefix.find_first_not_of("0123456789") != std::string::npos) {
         return false;
     }
-    int prefix_len = atoi(mask_part.c_str());
-    if (prefix_len < 0 || prefix_len > 32) {
+    unsigned prefix_len = static_cast<unsigned>(atoi(prefix.c_str()));
+    if (prefix_len > written_bits) {
         return false;
     }
-    entry.mask = prefix_len == 0 ? 0 : ~((1u << (32 - prefix_len)) - 1);
-    entry.addr &= entry.mask;
+    if (entry.addr.mapped) {
+        // a shorter prefix would be a range of IPv6 addresses that are not IPv4-mapped
+        if (prefix_len < 96) {
+            return false;
+        }
+        prefix_len -= 96;
+    }
+    entry.prefix_len = prefix_len;
     return true;
 }
 
-static bool ssh_ip_matches_cidr_list(const std::string& ip, const std::vector<SshCidrEntry>& list) {
-    uint32_t addr = 0;
-    if (!ssh_parse_ipv4(ip, addr)) {
-        return false;
-    }
+static bool ssh_ip_matches_cidr_list(const SshIpAddress& ip, const std::vector<SshCidrEntry>& list) {
     for (const auto& entry : list) {
-        if ((addr & entry.mask) == entry.addr) {
+        if (entry.contains(ip)) {
             return true;
         }
     }
@@ -772,11 +905,14 @@ static std::vector<SshCidrEntry> ssh_parse_cidr_list(const QoreListNode* list, c
     for (size_t i = 0, e = list->size(); i < e; ++i) {
         QoreValue entry_val = list->retrieveEntry(i);
         if (entry_val.getType() != NT_STRING) {
-            continue;
+            xsink->raiseException("SSHLISTENER-CONFIG-ERROR",
+                "the entry in \"%s\" at index %zu must be a string; got type '%s' instead", field_name, i,
+                entry_val.getTypeName());
+            return {};
         }
         QoreStringValueHelper entry_str(entry_val);
         SshCidrEntry entry;
-        if (!ssh_parse_cidr(entry_str->c_str(), entry)) {
+        if (!ssh_parse_cidr(std::string(entry_str->c_str(), entry_str->size()), entry)) {
             xsink->raiseException("SSHLISTENER-CONFIG-ERROR",
                 "invalid CIDR entry \"%s\" in \"%s\" at index %zu", entry_str->c_str(), field_name, i);
             return {};
@@ -804,7 +940,8 @@ struct SshListenerState {
             keepalive_interval_seconds(60), idle_timeout_seconds(-1) {
     }
 
-    explicit SshListenerState(const QoreHashNode* listener)
+    //! Creates the state from a listener configuration; if an exception is raised, the state must not be used
+    SshListenerState(const QoreHashNode* listener, ExceptionSink* xsink)
             : port(0), bound_port(0), active_session_counter(new std::atomic<int64>(0)), bind(nullptr),
             last_error(nullptr), server_host_key_provider(nullptr), running(false), accept_waiters(0),
             max_sessions(-1), allow_command_service(true), allow_sftp_service(false),
@@ -839,14 +976,22 @@ struct SshListenerState {
         if (!allow_sftp.isNothing()) {
             allow_sftp_service = allow_sftp.getAsBool();
         }
-        ExceptionSink xsink;
-        int methods = ssh_listener_auth_methods_from_list(
-            listener->getKeyValue("enabled_auth_methods").get<QoreListNode>(), &xsink);
-        if (!xsink) {
-            enabled_auth_methods_mask = methods;
+        QoreCheckedValueHolder list_holder(xsink);
+        const QoreListNode* q_methods = ssh_get_config_value<const QoreListNode>(list_holder, listener,
+            "enabled_auth_methods", "SSHLISTENER-CONFIG-ERROR");
+        if (*xsink) {
+            return;
+        }
+        enabled_auth_methods_mask = ssh_listener_auth_methods_from_list(q_methods, xsink);
+        if (*xsink) {
+            return;
         }
 
-        const QoreListNode* q_host_keys = listener->getKeyValue("host_keys").get<QoreListNode>();
+        const QoreListNode* q_host_keys = ssh_get_config_value<const QoreListNode>(list_holder, listener,
+            "host_keys", "SSHLISTENER-CONFIG-ERROR");
+        if (*xsink) {
+            return;
+        }
         if (q_host_keys) {
             for (size_t i = 0, e = q_host_keys->size(); i < e; ++i) {
                 QoreValue q_host_key = q_host_keys->retrieveEntry(i);
@@ -856,7 +1001,12 @@ struct SshListenerState {
                 }
             }
         }
-        QoreObject* q_provider = listener->getKeyValue("server_host_key_provider").get<QoreObject>();
+        QoreCheckedValueHolder provider_holder(xsink);
+        QoreObject* q_provider = ssh_get_config_value<QoreObject>(provider_holder, listener,
+            "server_host_key_provider", "SSHLISTENER-CONFIG-ERROR");
+        if (*xsink) {
+            return;
+        }
         server_host_key_provider = q_provider ? q_provider->objectRefSelf() : nullptr;
 
         allowed_ciphers = ssh_get_optional_string(listener, "allowed_ciphers");
@@ -864,11 +1014,25 @@ struct SshListenerState {
         allowed_macs = ssh_get_optional_string(listener, "allowed_macs");
         allowed_hostkey_algorithms = ssh_get_optional_string(listener, "allowed_hostkey_algorithms");
 
-        ExceptionSink cidr_xsink;
-        allowed_addresses = ssh_parse_cidr_list(
-            listener->getKeyValue("allowed_addresses").get<QoreListNode>(), "allowed_addresses", &cidr_xsink);
-        denied_addresses = ssh_parse_cidr_list(
-            listener->getKeyValue("denied_addresses").get<QoreListNode>(), "denied_addresses", &cidr_xsink);
+        // a listener must not be used without a filter that was configured
+        const QoreListNode* q_allowed = ssh_get_config_value<const QoreListNode>(list_holder, listener,
+            "allowed_addresses", "SSHLISTENER-CONFIG-ERROR");
+        if (*xsink) {
+            return;
+        }
+        allowed_addresses = ssh_parse_cidr_list(q_allowed, "allowed_addresses", xsink);
+        if (*xsink) {
+            return;
+        }
+        const QoreListNode* q_denied = ssh_get_config_value<const QoreListNode>(list_holder, listener,
+            "denied_addresses", "SSHLISTENER-CONFIG-ERROR");
+        if (*xsink) {
+            return;
+        }
+        denied_addresses = ssh_parse_cidr_list(q_denied, "denied_addresses", xsink);
+        if (*xsink) {
+            return;
+        }
 
         auth_banner = ssh_get_optional_string(listener, "auth_banner");
 
@@ -1064,14 +1228,19 @@ private:
 
 class SshServerPriv : public AbstractPrivateData {
 public:
-    explicit SshServerPriv(const QoreHashNode* config) : config(config ? config->copy() : nullptr), running(false),
-            started(nullptr), logger(nullptr),
+    //! Creates the server data from a configuration that was checked; if an exception is raised, it must not be used
+    SshServerPriv(const QoreHashNode* config, ExceptionSink* xsink) : config(config ? config->copy() : nullptr),
+            running(false), started(nullptr), logger(nullptr),
             active_session_registry(std::make_shared<SshActiveSessionRegistry>()) {
         if (config) {
-            QoreObject* q_logger = config->getKeyValue("logger").get<QoreObject>();
+            QoreCheckedValueHolder logger_holder(xsink);
+            QoreObject* q_logger = ssh_get_config_value<QoreObject>(logger_holder, config, "logger",
+                "SSHSERVER-CONFIG-ERROR");
             logger = q_logger ? q_logger->objectRefSelf() : nullptr;
         }
-        initListenerStates();
+        if (!*xsink) {
+            initListenerStates(xsink);
+        }
     }
 
     ~SshServerPriv() {
@@ -1161,21 +1330,30 @@ public:
         return status.release();
     }
 
-    void initListenerStates() {
+    void initListenerStates(ExceptionSink* xsink) {
         listener_states.clear();
         if (!config) {
             return;
         }
 
-        const QoreListNode* configured_listeners = config->getKeyValue("listeners").get<QoreListNode>();
+        QoreCheckedValueHolder listeners_holder(xsink);
+        const QoreListNode* configured_listeners = ssh_get_config_value<const QoreListNode>(listeners_holder, config,
+            "listeners", "SSHSERVER-CONFIG-ERROR");
         if (!configured_listeners) {
             return;
         }
 
         for (size_t i = 0, e = configured_listeners->size(); i < e; ++i) {
-            const QoreHashNode* listener = configured_listeners->retrieveEntry(i).get<QoreHashNode>();
-            if (listener) {
-                listener_states.emplace_back(listener);
+            QoreCheckedValueHolder listener_holder(xsink);
+            const QoreHashNode* listener = listener_holder.resolve<const QoreHashNode>(
+                configured_listeners->retrieveEntry(i), "SSHLISTENER-CONFIG-ERROR",
+                "listener configuration entry %zu", i);
+            if (!listener) {
+                return;
+            }
+            listener_states.emplace_back(listener, xsink);
+            if (*xsink) {
+                return;
             }
         }
     }
@@ -1203,11 +1381,8 @@ public:
     }
 
     int listenerCount() const {
-        if (!config) {
-            return 0;
-        }
-        const QoreListNode* listeners = config->getKeyValue("listeners").get<QoreListNode>();
-        return listeners ? listeners->size() : 0;
+        // there is a state for each configured listener
+        return static_cast<int>(listener_states.size());
     }
 
     int64 activeSessionCount() const {
@@ -1972,8 +2147,16 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex);
             const auto& listener = listener_states[static_cast<size_t>(selected_listener_index)];
-            if (!listener.denied_addresses.empty()
-                    && ssh_ip_matches_cidr_list(remote_address, listener.denied_addresses)) {
+            SshIpAddress client;
+            if ((!listener.denied_addresses.empty() || !listener.allowed_addresses.empty())
+                    && !client.parse(remote_address)) {
+                logWarn("listener \"" + selected_listener_name + "\" rejected connection from an address that cannot "
+                    "be compared with the client address lists");
+                ssh_disconnect(session);
+                ssh_free(session);
+                return 0;
+            }
+            if (ssh_ip_matches_cidr_list(client, listener.denied_addresses)) {
                 logWarn("listener \"" + selected_listener_name + "\" rejected connection from denied address "
                     + remote_address);
                 ssh_disconnect(session);
@@ -1981,7 +2164,7 @@ public:
                 return 0;
             }
             if (!listener.allowed_addresses.empty()
-                    && !ssh_ip_matches_cidr_list(remote_address, listener.allowed_addresses)) {
+                    && !ssh_ip_matches_cidr_list(client, listener.allowed_addresses)) {
                 logWarn("listener \"" + selected_listener_name + "\" rejected connection from non-allowed address "
                     + remote_address);
                 ssh_disconnect(session);
@@ -2063,10 +2246,17 @@ public:
             return nullptr;
         }
 
-        QoreValue rv;
-        if (const QoreObject* auth_provider
-                = config ? config->getKeyValue("auth_provider").get<QoreObject>() : nullptr) {
-            rv = const_cast<QoreObject*>(auth_provider)->evalMethod("authenticate", *call_args, xsink);
+        // a provider that was configured and is gone is an error; there is no other way to authenticate then
+        QoreCheckedValueHolder auth_provider_holder(xsink);
+        QoreObject* auth_provider = ssh_get_config_value<QoreObject>(auth_provider_holder, config, "auth_provider",
+            "SSHSERVER-AUTH-ERROR");
+        if (*xsink) {
+            return nullptr;
+        }
+
+        ValueHolder rv(xsink);
+        if (auth_provider) {
+            rv = auth_provider->evalMethod("authenticate", *call_args, xsink);
         } else if (const ResolvedCallReferenceNode* auth_callback = config
                 ? config->getKeyValue("auth_callback").get<const ResolvedCallReferenceNode>() : nullptr) {
             rv = const_cast<ResolvedCallReferenceNode*>(auth_callback)->execValue(*call_args, xsink);
@@ -2089,17 +2279,15 @@ public:
             return nullptr;
         }
 
-        const QoreHashNode* decision = rv.get<QoreHashNode>();
+        QoreCheckedValueHolder decision_holder(xsink);
+        const QoreHashNode* decision = decision_holder.resolve<const QoreHashNode>(*rv, "SSHSERVER-AUTH-ERROR",
+            "the result of the authentication");
         if (!decision) {
-            rv.discard(xsink);
-            xsink->raiseException("SSHSERVER-AUTH-ERROR",
-                "the auth callback must return a hash<SshAuthDecision>");
             return nullptr;
         }
 
         ReferenceHolder<QoreHashNode> typed_decision(
             reinterpret_cast<QoreHashNode*>(hashdeclSshAuthDecision->doRuntimeCast(decision, xsink)), xsink);
-        rv.discard(xsink);
         return *xsink ? nullptr : typed_decision.release();
     }
 
@@ -2117,22 +2305,20 @@ public:
             return nullptr;
         }
 
-        QoreValue rv = const_cast<ResolvedCallReferenceNode*>(command_callback)->execValue(*call_args, xsink);
+        ValueHolder rv(const_cast<ResolvedCallReferenceNode*>(command_callback)->execValue(*call_args, xsink), xsink);
         if (*xsink) {
             return nullptr;
         }
 
-        const QoreHashNode* result = rv.get<QoreHashNode>();
+        QoreCheckedValueHolder result_holder(xsink);
+        const QoreHashNode* result = result_holder.resolve<const QoreHashNode>(*rv, "SSHSERVER-COMMAND-ERROR",
+            "the result of the command callback");
         if (!result) {
-            rv.discard(xsink);
-            xsink->raiseException("SSHSERVER-COMMAND-ERROR",
-                "the command callback must return a hash<SshCommandResult>");
             return nullptr;
         }
 
         ReferenceHolder<QoreHashNode> typed_result(
             reinterpret_cast<QoreHashNode*>(hashdeclSshCommandResult->doRuntimeCast(result, xsink)), xsink);
-        rv.discard(xsink);
         return *xsink ? nullptr : typed_result.release();
     }
 
@@ -2150,34 +2336,38 @@ public:
             return nullptr;
         }
 
-        QoreValue rv = const_cast<ResolvedCallReferenceNode*>(sftp_factory_callback)->execValue(*call_args, xsink);
+        ValueHolder rv(const_cast<ResolvedCallReferenceNode*>(sftp_factory_callback)->execValue(*call_args, xsink),
+            xsink);
         if (*xsink) {
             return nullptr;
         }
-        if (rv.isNothing()) {
+        if (rv->isNothing()) {
             return nullptr;
         }
 
-        const QoreHashNode* result = rv.get<QoreHashNode>();
+        QoreCheckedValueHolder result_holder(xsink);
+        const QoreHashNode* result = result_holder.resolve<const QoreHashNode>(*rv, "SSHSERVER-SFTP-ERROR",
+            "the result of the SFTP factory callback");
         if (!result) {
-            rv.discard(xsink);
-            xsink->raiseException("SSHSERVER-SFTP-ERROR",
-                "the sftp factory callback must return a hash or NOTHING");
             return nullptr;
         }
 
         ReferenceHolder<QoreHashNode> copied_result(reinterpret_cast<QoreHashNode*>(result->copy()), xsink);
-        rv.discard(xsink);
         return *xsink ? nullptr : copied_result.release();
     }
 
     QoreHashNode* callSftpPathPolicyCallback(const QoreHashNode* transfer_request, ExceptionSink* xsink) const {
         assert(transfer_request);
-        const QoreHashNode* sftp_config = config ? config->getKeyValue("sftp_config").get<QoreHashNode>() : nullptr;
+        QoreCheckedValueHolder sftp_config_holder(xsink);
+        const QoreHashNode* sftp_config = ssh_get_config_value<const QoreHashNode>(sftp_config_holder, config,
+            "sftp_config", "SSHSERVER-SFTP-ERROR");
+        if (*xsink) {
+            return nullptr;
+        }
         const ResolvedCallReferenceNode* path_policy_callback
-            = sftp_config ? sftp_config->getKeyValue("path_policy_callback").get<const ResolvedCallReferenceNode>()
-                          : nullptr;
+            = sftp_config ? ssh_get_path_policy_callback(sftp_config, "SSHSERVER-SFTP-ERROR", xsink) : nullptr;
         if (!path_policy_callback) {
+            // no callback, or an exception was raised
             return nullptr;
         }
 
@@ -2187,25 +2377,24 @@ public:
             return nullptr;
         }
 
-        QoreValue rv = const_cast<ResolvedCallReferenceNode*>(path_policy_callback)->execValue(*call_args, xsink);
+        ValueHolder rv(const_cast<ResolvedCallReferenceNode*>(path_policy_callback)->execValue(*call_args, xsink),
+            xsink);
         if (*xsink) {
             return nullptr;
         }
-        if (rv.isNothing()) {
+        if (rv->isNothing()) {
             return nullptr;
         }
 
-        const QoreHashNode* result = rv.get<QoreHashNode>();
+        QoreCheckedValueHolder result_holder(xsink);
+        const QoreHashNode* result = result_holder.resolve<const QoreHashNode>(*rv, "SSHSERVER-SFTP-ERROR",
+            "the result of the path policy callback");
         if (!result) {
-            rv.discard(xsink);
-            xsink->raiseException("SSHSERVER-SFTP-ERROR",
-                "the path policy callback must return a hash<SftpTransferDecision> or NOTHING");
             return nullptr;
         }
 
         ReferenceHolder<QoreHashNode> typed_result(reinterpret_cast<QoreHashNode*>(
             hashdeclSftpTransferDecision->doRuntimeCast(result, xsink)), xsink);
-        rv.discard(xsink);
         return *xsink ? nullptr : typed_result.release();
     }
 
@@ -2222,10 +2411,11 @@ public:
 
     QoreHashNode* makeDefaultSftpTransferDecision(const QoreHashNode* transfer_request, ExceptionSink* xsink) const {
         assert(transfer_request);
-        const QoreHashNode* session_info = transfer_request->getKeyValue("session_info").get<QoreHashNode>();
+        QoreCheckedValueHolder session_info_holder(xsink);
+        const QoreHashNode* session_info = session_info_holder.resolve<const QoreHashNode>(
+            transfer_request->getKeyValue("session_info"), "SSHSERVER-SFTP-ERROR",
+            "the \"session_info\" of a transfer request");
         if (!session_info) {
-            xsink->raiseException("SSHSERVER-SFTP-ERROR",
-                "transfer requests must include typed session_info metadata");
             return nullptr;
         }
 
@@ -2301,9 +2491,18 @@ public:
             normalized_target_path = normalized_path;
         }
 
-        const QoreHashNode* sftp_config = config ? config->getKeyValue("sftp_config").get<QoreHashNode>() : nullptr;
-        const QoreHashNode* atomic_publish_policy
-            = sftp_config ? sftp_config->getKeyValue("atomic_publish_policy").get<QoreHashNode>() : nullptr;
+        QoreCheckedValueHolder sftp_config_holder(xsink);
+        const QoreHashNode* sftp_config = ssh_get_config_value<const QoreHashNode>(sftp_config_holder, config,
+            "sftp_config", "SSHSERVER-SFTP-ERROR");
+        if (*xsink) {
+            return nullptr;
+        }
+        QoreCheckedValueHolder atomic_publish_policy_holder(xsink);
+        const QoreHashNode* atomic_publish_policy = ssh_get_config_value<const QoreHashNode>(
+            atomic_publish_policy_holder, sftp_config, "atomic_publish_policy", "SSHSERVER-SFTP-ERROR");
+        if (*xsink) {
+            return nullptr;
+        }
         bool atomic_publish_enabled = false;
         if (atomic_publish_policy && atomic_publish_policy->getKeyValue("enabled").getType() != NT_NOTHING) {
             atomic_publish_enabled = atomic_publish_policy->getKeyValue("enabled").getAsBool();
@@ -2418,10 +2617,11 @@ public:
             merged->setKeyValue("message", override_decision->getKeyValue("message").refSelf(), xsink);
         }
         if (override_decision->existsKey("transfer_info")) {
-            const QoreHashNode* transfer_info = override_decision->getKeyValue("transfer_info").get<QoreHashNode>();
+            QoreCheckedValueHolder transfer_info_holder(xsink);
+            const QoreHashNode* transfer_info = transfer_info_holder.resolve<const QoreHashNode>(
+                override_decision->getKeyValue("transfer_info"), "SSHSERVER-SFTP-ERROR",
+                "the transfer decision \"transfer_info\" key");
             if (!transfer_info) {
-                xsink->raiseException("SSHSERVER-SFTP-ERROR",
-                    "the transfer decision \"transfer_info\" key must be a hash<SftpTransferInfo> when present");
                 return nullptr;
             }
             ReferenceHolder<QoreHashNode> typed_transfer_info(reinterpret_cast<QoreHashNode*>(
@@ -2463,7 +2663,12 @@ public:
             return nullptr;
         }
 
-        const QoreHashNode* policy = session_info->getKeyValue("command_policy").get<QoreHashNode>();
+        QoreCheckedValueHolder policy_holder(xsink);
+        const QoreHashNode* policy = policy_holder.resolveOrNothing<const QoreHashNode>(
+            session_info->getKeyValue("command_policy"), "SSHSERVER-COMMAND-ERROR", "the session command policy");
+        if (*xsink) {
+            return nullptr;
+        }
         if (!policy) {
             return makeDeniedCommandResult("command access is denied by default", xsink);
         }
@@ -2540,7 +2745,13 @@ public:
             return nullptr;
         }
 
-        const QoreListNode* allowed_subsystems = policy->getKeyValue("allowed_subsystems").get<QoreListNode>();
+        QoreCheckedValueHolder allowed_subsystems_holder(xsink);
+        const QoreListNode* allowed_subsystems = allowed_subsystems_holder.resolveOrNothing<const QoreListNode>(
+            policy->getKeyValue("allowed_subsystems"), "SSHSERVER-COMMAND-ERROR",
+            "the session command policy key \"allowed_subsystems\"");
+        if (*xsink) {
+            return nullptr;
+        }
         if (!allow_all_subsystems && !ssh_string_in_list(allowed_subsystems, subsystem.c_str())) {
             return makeDeniedCommandResult("the requested subsystem is not allowed", xsink);
         }
@@ -2737,13 +2948,25 @@ hash<SshServerConfig> config = <SshServerConfig>{
 };
 SshServer server(config);
     @endcode
+
+    @throw SSHSERVER-CONFIG-ERROR the server configuration is invalid
+    @throw SSHLISTENER-CONFIG-ERROR the configuration of a listener is invalid; this includes an entry of
+    @c allowed_addresses or @c denied_addresses that is not an IPv4 address or an IPv4 range in CIDR notation
  */
 SshServer::constructor(hash<SshServerConfig> config) [flags=NAMED_ARGS] {
-    ssh_validate_server_config(config, xsink);
+    ReferenceHolder<QoreHashNode> server_config(ssh_copy_server_config(config, xsink), xsink);
     if (*xsink) {
         return;
     }
-    self->setPrivate(CID_SSHSERVER, new SshServerPriv(config));
+    ssh_validate_server_config(*server_config, xsink);
+    if (*xsink) {
+        return;
+    }
+    ReferenceHolder<SshServerPriv> server(new SshServerPriv(*server_config, xsink), xsink);
+    if (*xsink) {
+        return;
+    }
+    self->setPrivate(CID_SSHSERVER, server.release());
 }
 
 //! Throws an exception; SshServer objects cannot be copied
