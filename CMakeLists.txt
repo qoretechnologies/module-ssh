@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.5...3.31)
 project(qore-ssh-module VERSION 1.0.0)
 
 include(CheckCXXCompilerFlag)
-find_package(Qore 2.3 REQUIRED)
+find_package(Qore 3.0 REQUIRED)
 list(APPEND QORE_DOXYGEN_MODULES sshutil)
 option(QORE_SSH_STRICT_DOCS "Fail SSH documentation builds on warnings" OFF)
 find_package(PkgConfig REQUIRED)

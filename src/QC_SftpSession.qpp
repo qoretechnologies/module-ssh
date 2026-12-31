@@ -686,6 +686,17 @@ static bool ssh_sftp_get_hash_string(const QoreHashNode* h, const char* key, std
     return true;
 }
 
+//! Returns a copy of the metadata of a request, or a new hash if it has none; nullptr if an exception was raised
+static QoreHashNode* ssh_sftp_copy_metadata(const QoreHashNode* request, ExceptionSink* xsink) {
+    QoreCheckedValueHolder holder(xsink);
+    const QoreHashNode* metadata = holder.resolveOrNothing<const QoreHashNode>(request->getKeyValue("metadata"),
+        "SFTPSESSION-BACKEND-ERROR", "the request \"metadata\"");
+    if (*xsink) {
+        return nullptr;
+    }
+    return metadata ? metadata->copy() : new QoreHashNode(autoTypeInfo);
+}
+
 static int64_t ssh_sftp_get_hash_bigint(const QoreHashNode* h, const char* key, int64_t default_value, ExceptionSink* xsink) {
     const QoreValue v = h->getKeyValue(key);
     if (v.getType() == NT_NOTHING) {
@@ -1117,9 +1128,10 @@ public:
         ssh_sftp_write_u32_be(body, static_cast<uint32_t>(request_id));
         ssh_sftp_write_u32_be(body, static_cast<uint32_t>(end - offset));
         for (size_t i = offset; i < end; ++i) {
-            const QoreHashNode* entry = entries->retrieveEntry(i).get<QoreHashNode>();
+            QoreCheckedValueHolder entry_holder(xsink);
+            const QoreHashNode* entry = entry_holder.resolve<const QoreHashNode>(entries->retrieveEntry(i),
+                "SFTPSESSION-BACKEND-ERROR", "directory entry %zu", i);
             if (!entry) {
-                xsink->raiseException("SFTPSESSION-BACKEND-ERROR", "directory entry %zu is not a hash", i);
                 return -1;
             }
 
@@ -1263,8 +1275,11 @@ public:
             return nullptr;
         }
 
-        const QoreHashNode* result = rv->get<QoreHashNode>();
+        QoreCheckedValueHolder result_holder(&bxsink);
+        const QoreHashNode* result = result_holder.resolve<const QoreHashNode>(*rv, "SFTPSESSION-BACKEND-ERROR",
+            "the result of backend method %s()", method);
         if (!result) {
+            bxsink.clear();
             sendStatus(request_id, SSH_FX_FAILURE, "backend operation returned an invalid result", "en", xsink);
             return nullptr;
         }
@@ -1289,14 +1304,10 @@ public:
             return nullptr;
         }
 
-        const QoreHashNode* result = rv->get<QoreHashNode>();
-        if (!result) {
-            xsink->raiseException("SFTPSESSION-BACKEND-ERROR",
-                "backend method %s() returned an invalid result", method);
-            return nullptr;
-        }
-
-        return result->copy();
+        QoreCheckedValueHolder result_holder(xsink);
+        const QoreHashNode* result = result_holder.resolve<const QoreHashNode>(*rv, "SFTPSESSION-BACKEND-ERROR",
+            "the result of backend method %s()", method);
+        return result ? result->copy() : nullptr;
     }
 
     QoreHashNode* callBackendMethodDirectTyped(const char* method, const QoreHashNode* req, ExceptionSink* xsink,
@@ -1317,14 +1328,10 @@ public:
             return nullptr;
         }
 
-        const QoreHashNode* result = rv->get<QoreHashNode>();
-        if (!result) {
-            xsink->raiseException("SFTPSESSION-BACKEND-ERROR",
-                "backend method %s() returned an invalid result", method);
-            return nullptr;
-        }
-
-        return result->copy();
+        QoreCheckedValueHolder result_holder(xsink);
+        const QoreHashNode* result = result_holder.resolve<const QoreHashNode>(*rv, "SFTPSESSION-BACKEND-ERROR",
+            "the result of backend method %s()", method);
+        return result ? result->copy() : nullptr;
     }
 
     int sendBackendAttrs(int request_id, const QoreHashNode* backend_result, ExceptionSink* xsink) {
@@ -1408,8 +1415,11 @@ public:
             return 0;
         }
 
-        const QoreListNode* entries = backend_result->getKeyValue("entries").get<QoreListNode>();
+        QoreCheckedValueHolder entries_holder(xsink);
+        const QoreListNode* entries = entries_holder.resolve<const QoreListNode>(
+            backend_result->getKeyValue("entries"), "SFTPSESSION-BACKEND-ERROR", "the \"entries\" of a directory");
         if (!entries) {
+            xsink->clear();
             return sendStatus(request_id, SSH_FX_FAILURE, "backend list result is missing entries", "en", xsink);
         }
 
@@ -1490,7 +1500,8 @@ public:
         const QoreValue data_v = backend_result->getKeyValue("data");
         std::string data;
         bool stream_read = false;
-        if (const BinaryNode* binary = data_v.get<BinaryNode>()) {
+        if (data_v.getType() == NT_BINARY) {
+            const BinaryNode* binary = data_v.get<BinaryNode>();
             if (binary->size()) {
                 data.assign(reinterpret_cast<const char*>(binary->getPtr()), binary->size());
             }
@@ -3249,11 +3260,8 @@ public:
             return nullptr;
         }
 
-        const QoreHashNode* transfer_info = backend_result->getKeyValue("transfer_info").get<QoreHashNode>();
-        if (transfer_info) {
-            if (applyTransferInfo(transfer_info, xsink)) {
-                return nullptr;
-            }
+        if (applyBackendTransferInfo(*backend_result, xsink)) {
+            return nullptr;
         }
 
         {
@@ -3334,11 +3342,8 @@ public:
             return nullptr;
         }
 
-        const QoreHashNode* transfer_info = backend_result->getKeyValue("transfer_info").get<QoreHashNode>();
-        if (transfer_info) {
-            if (applyTransferInfo(transfer_info, xsink)) {
-                return nullptr;
-            }
+        if (applyBackendTransferInfo(*backend_result, xsink)) {
+            return nullptr;
         }
 
         {
@@ -3420,11 +3425,8 @@ public:
             return nullptr;
         }
 
-        const QoreHashNode* transfer_info = backend_result->getKeyValue("transfer_info").get<QoreHashNode>();
-        if (transfer_info) {
-            if (applyTransferInfo(transfer_info, xsink)) {
-                return nullptr;
-            }
+        if (applyBackendTransferInfo(*backend_result, xsink)) {
+            return nullptr;
         }
 
         {
@@ -3432,7 +3434,12 @@ public:
             os << "SftpSession completeRetrieve path=" << normalized_path;
             std::string completion_mode;
             if (!ssh_sftp_get_hash_string(*typed_req, "completion_mode", completion_mode)) {
-                const QoreHashNode* metadata = typed_req->getKeyValue("metadata").get<QoreHashNode>();
+                QoreCheckedValueHolder metadata_holder(xsink);
+                const QoreHashNode* metadata = metadata_holder.resolveOrNothing<const QoreHashNode>(
+                    typed_req->getKeyValue("metadata"), "SFTPSESSION-BACKEND-ERROR", "the request \"metadata\"");
+                if (*xsink) {
+                    return nullptr;
+                }
                 if (metadata) {
                     ssh_sftp_get_hash_string(metadata, "mode", completion_mode);
                 }
@@ -3451,7 +3458,6 @@ public:
             return 0;
         }
 
-        const QoreHashNode* typed_transfer_info = nullptr;
         ReferenceHolder<QoreHashNode> copied_transfer_info(nullptr, xsink);
         {
             std::lock_guard<std::mutex> lock(m);
@@ -3496,21 +3502,23 @@ public:
                     return -1;
                 }
             }
+        }
 
-            if (result->existsKey("transfer_info")) {
-                typed_transfer_info = result->getKeyValue("transfer_info").get<QoreHashNode>();
-                if (!typed_transfer_info) {
-                    xsink->raiseException("SFTPSESSION-FACTORY-ERROR",
-                        "the factory result \"transfer_info\" key must be a hash<SftpTransferInfo> when present");
-                    return -1;
-                }
+        // released outside the lock, as this can run code of the program
+        if (result->existsKey("transfer_info")) {
+            QoreCheckedValueHolder transfer_info_holder(xsink);
+            const QoreHashNode* typed_transfer_info = transfer_info_holder.resolve<const QoreHashNode>(
+                result->getKeyValue("transfer_info"), "SFTPSESSION-FACTORY-ERROR",
+                "the factory result \"transfer_info\" key");
+            if (!typed_transfer_info) {
+                return -1;
+            }
 
-                QoreHashNode* cast_transfer_info = reinterpret_cast<QoreHashNode*>(
-                    hashdeclSftpTransferInfo->doRuntimeCast(typed_transfer_info, xsink));
-                copied_transfer_info = cast_transfer_info;
-                if (*xsink) {
-                    return -1;
-                }
+            QoreHashNode* cast_transfer_info = reinterpret_cast<QoreHashNode*>(
+                hashdeclSftpTransferInfo->doRuntimeCast(typed_transfer_info, xsink));
+            copied_transfer_info = cast_transfer_info;
+            if (*xsink) {
+                return -1;
             }
         }
 
@@ -3527,10 +3535,10 @@ public:
         }
 
         if (result->existsKey("backend")) {
-            QoreObject* q_backend = result->getKeyValue("backend").get<QoreObject>();
+            QoreCheckedValueHolder backend_holder(xsink);
+            QoreObject* q_backend = backend_holder.resolve<QoreObject>(result->getKeyValue("backend"),
+                "SFTPSESSION-FACTORY-ERROR", "the factory result \"backend\" key");
             if (!q_backend) {
-                xsink->raiseException("SFTPSESSION-FACTORY-ERROR",
-                    "the factory result \"backend\" key must be an object when present");
                 return -1;
             }
             setBackend(q_backend, xsink);
@@ -3541,6 +3549,18 @@ public:
 
         logDebug("SftpSession applied factory result");
         return *xsink ? -1 : 0;
+    }
+
+    //! Applies the transfer info in the result of a backend method, if there is any
+    int applyBackendTransferInfo(const QoreHashNode* backend_result, ExceptionSink* xsink) {
+        QoreCheckedValueHolder transfer_info_holder(xsink);
+        const QoreHashNode* result_transfer_info = transfer_info_holder.resolveOrNothing<const QoreHashNode>(
+            backend_result->getKeyValue("transfer_info"), "SFTPSESSION-BACKEND-ERROR",
+            "the \"transfer_info\" of the backend result");
+        if (*xsink) {
+            return -1;
+        }
+        return result_transfer_info ? applyTransferInfo(result_transfer_info, xsink) : 0;
     }
 
     int applyTransferInfo(const QoreHashNode* q_transfer_info, ExceptionSink* xsink) {
@@ -4472,10 +4492,10 @@ hash<SftpOperationResult> SftpSession::completeRetrieve(hash<SftpOperationReques
  */
 hash<SftpOperationResult> SftpSession::completeRetrieveMode(hash<SftpOperationRequest> request,
         string completion_mode) [flags=NAMED_ARGS] {
-    ReferenceHolder<QoreHashNode> complete_metadata(
-        request->existsKey("metadata") && request->getKeyValue("metadata").getType() != NT_NOTHING
-            ? request->getKeyValue("metadata").get<QoreHashNode>()->copy()
-            : new QoreHashNode(autoTypeInfo), xsink);
+    ReferenceHolder<QoreHashNode> complete_metadata(ssh_sftp_copy_metadata(request, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
 
     ReferenceHolder<QoreHashNode> complete_req(request->copy(), xsink);
     if (!complete_req->existsKey("operation") || complete_req->getKeyValue("operation").getType() == NT_NOTHING) {
@@ -4518,10 +4538,10 @@ hash<SftpOperationResult> SftpSession::completeRetrieveMode(string path, string 
  */
 hash<SftpOperationResult> SftpSession::completeRetrieveDelete(hash<SftpOperationRequest> request) [flags=NAMED_ARGS] {
     ReferenceHolder<QoreStringNode> completion_mode(new QoreStringNode("delete"), xsink);
-    ReferenceHolder<QoreHashNode> complete_metadata(
-        request->existsKey("metadata") && request->getKeyValue("metadata").getType() != NT_NOTHING
-            ? request->getKeyValue("metadata").get<QoreHashNode>()->copy()
-            : new QoreHashNode(autoTypeInfo), xsink);
+    ReferenceHolder<QoreHashNode> complete_metadata(ssh_sftp_copy_metadata(request, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
 
     ReferenceHolder<QoreHashNode> complete_req(request->copy(), xsink);
     if (!complete_req->existsKey("operation") || complete_req->getKeyValue("operation").getType() == NT_NOTHING) {
@@ -4557,10 +4577,10 @@ hash<SftpOperationResult> SftpSession::completeRetrieveDelete(string path, *stri
  */
 hash<SftpOperationResult> SftpSession::completeRetrieveClaim(hash<SftpOperationRequest> request) [flags=NAMED_ARGS] {
     ReferenceHolder<QoreStringNode> completion_mode(new QoreStringNode("claim"), xsink);
-    ReferenceHolder<QoreHashNode> complete_metadata(
-        request->existsKey("metadata") && request->getKeyValue("metadata").getType() != NT_NOTHING
-            ? request->getKeyValue("metadata").get<QoreHashNode>()->copy()
-            : new QoreHashNode(autoTypeInfo), xsink);
+    ReferenceHolder<QoreHashNode> complete_metadata(ssh_sftp_copy_metadata(request, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
 
     ReferenceHolder<QoreHashNode> complete_req(request->copy(), xsink);
     if (!complete_req->existsKey("operation") || complete_req->getKeyValue("operation").getType() == NT_NOTHING) {
@@ -4596,10 +4616,10 @@ hash<SftpOperationResult> SftpSession::completeRetrieveClaim(string path, *strin
  */
 hash<SftpOperationResult> SftpSession::completeRetrieveArchive(hash<SftpOperationRequest> request) [flags=NAMED_ARGS] {
     ReferenceHolder<QoreStringNode> completion_mode(new QoreStringNode("archive"), xsink);
-    ReferenceHolder<QoreHashNode> complete_metadata(
-        request->existsKey("metadata") && request->getKeyValue("metadata").getType() != NT_NOTHING
-            ? request->getKeyValue("metadata").get<QoreHashNode>()->copy()
-            : new QoreHashNode(autoTypeInfo), xsink);
+    ReferenceHolder<QoreHashNode> complete_metadata(ssh_sftp_copy_metadata(request, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
 
     ReferenceHolder<QoreHashNode> complete_req(request->copy(), xsink);
     if (!complete_req->existsKey("operation") || complete_req->getKeyValue("operation").getType() == NT_NOTHING) {
@@ -4670,9 +4690,9 @@ hash<SftpOperationResult> SftpSession::retrieveToLocalFile(string path, string t
     final_result->setKeyValue("completed", false, xsink);
 
     if (!completion_mode) {
-        const QoreHashNode* transfer_info = result->getKeyValue("transfer_info").get<QoreHashNode>();
-        if (transfer_info) {
-            final_result->setKeyValue("transfer_info", transfer_info->refSelf(), xsink);
+        QoreValue transfer_info = result->getKeyValue("transfer_info");
+        if (!transfer_info.isNullOrNothing()) {
+            final_result->setKeyValue("transfer_info", transfer_info.refSelf(), xsink);
         }
         return final_result.release();
     }
@@ -4722,17 +4742,17 @@ hash<SftpOperationResult> SftpSession::retrieveToLocalFile(hash<SftpOpenRequest>
     final_result->setKeyValue("completed", false, xsink);
 
     if (!completion_mode) {
-        const QoreHashNode* transfer_info = result->getKeyValue("transfer_info").get<QoreHashNode>();
-        if (transfer_info) {
-            final_result->setKeyValue("transfer_info", transfer_info->refSelf(), xsink);
+        QoreValue transfer_info = result->getKeyValue("transfer_info");
+        if (!transfer_info.isNullOrNothing()) {
+            final_result->setKeyValue("transfer_info", transfer_info.refSelf(), xsink);
         }
         return final_result.release();
     }
 
-    ReferenceHolder<QoreHashNode> complete_metadata(
-        request->existsKey("metadata") && request->getKeyValue("metadata").getType() != NT_NOTHING
-            ? request->getKeyValue("metadata").get<QoreHashNode>()->copy()
-            : new QoreHashNode(autoTypeInfo), xsink);
+    ReferenceHolder<QoreHashNode> complete_metadata(ssh_sftp_copy_metadata(request, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
 
     ReferenceHolder<QoreHashNode> complete_req(new QoreHashNode(autoTypeInfo), xsink);
     complete_req->setKeyValue("path", new QoreStringNode(path.c_str()), xsink);

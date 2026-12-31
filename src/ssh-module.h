@@ -23,6 +23,10 @@
 
 #include "config.h"
 
+#ifndef _QORE_HAS_CHECKED_VALUE_HOLDER
+#error this module requires Qore 3.0 or later with QoreCheckedValueHolder
+#endif
+
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>

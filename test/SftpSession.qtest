@@ -370,6 +370,37 @@ class MissingDataRetrieveBackend {
     }
 }
 
+#! a backend with methods that return the values given
+class ResultBackend {
+    public {
+        auto result;
+    }
+
+    constructor(auto result) {
+        self.result = result;
+    }
+
+    hash<auto> stat(hash<auto> req) {
+        return {"path": req.path, "exists": True, "directory": False, "size": 0, "permissions": 0100644};
+    }
+
+    hash<auto> list(hash<auto> req) {
+        return {"path": req.path, "entries": ()};
+    }
+
+    auto submit(hash<auto> req) {
+        return result;
+    }
+
+    auto retrieve(hash<auto> req) {
+        return result;
+    }
+
+    auto completeRetrieve(hash<auto> req) {
+        return result;
+    }
+}
+
 class TypedBackend {
     public {
         hash<auto> files;
@@ -511,6 +542,7 @@ class SftpSessionTest inherits QUnit::Test {
         addTestCase("close updates connected state", \testCloseLifecycle());
         addTestCase("named arguments", \testNamedArguments());
         addTestCase("copy is denied", \testCopyDenied());
+        addTestCase("the type of a backend result is checked", \testBackendResultTypes());
         set_return_value(main());
     }
 
@@ -1156,6 +1188,33 @@ class SftpSessionTest inherits QUnit::Test {
         assertThrows("SFTPSESSION-BACKEND-ERROR", sub() {
             s.retrieveToLocalFile("/outbound/missing.dat", target);
         });
+    }
+
+    private checkBackendResult(auto result, string label) {
+        ResultBackend backend(result);
+        Qore::Ssh::SftpSession s(getSftpInfo());
+        s.setBackend(backend);
+
+        assertThrows("SFTPSESSION-BACKEND-ERROR", sub() {
+            s.submitData("/outbound/result.dat", binary("data"));
+        }, NOTHING, label + ": submit");
+        assertThrows("SFTPSESSION-BACKEND-ERROR", sub() {
+            s.retrieveData("/outbound/result.dat");
+        }, NOTHING, label + ": retrieve");
+        assertThrows("SFTPSESSION-BACKEND-ERROR", sub() {
+            s.completeRetrieveDelete("/outbound/result.dat");
+        }, NOTHING, label + ": completeRetrieve");
+        assertEq(NOTHING, s.getTransferInfo(), label + ": no transfer info");
+    }
+
+    testBackendResultTypes() {
+        checkBackendResult("a string that is not a hash", "string");
+        checkBackendResult(("a list that is not a hash",), "list");
+        checkBackendResult(NOTHING, "no value");
+        checkBackendResult({
+            "path": "/outbound/result.dat",
+            "transfer_info": "a string that is not a hash",
+        }, "transfer info");
     }
 
     testAtomicExchangeConcurrentHelpers() {

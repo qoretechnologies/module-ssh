@@ -630,6 +630,27 @@ class MissingOpenReadDataBackend inherits TestSftpBackend {
     }
 }
 
+#! a backend with an openRead() method that returns the data given
+class OpenReadDataBackend inherits TestSftpBackend {
+    public {
+        auto open_data;
+    }
+
+    constructor(auto open_data) : TestSftpBackend("open-read-data") {
+        self.open_data = open_data;
+    }
+
+    hash<auto> openRead(hash<auto> req) {
+        calls += ({"method": "openRead", "path": req.path, "operation": req.operation},);
+        return {
+            "path": req.path,
+            "size": files{req.path}.size(),
+            "permissions": 0100644,
+            "data": open_data,
+        };
+    }
+}
+
 class SshServerTest inherits QUnit::Test {
     constructor() : Test("SshServerTest", "0.1", \ARGV) {
         @debug {
@@ -639,6 +660,12 @@ class SshServerTest inherits QUnit::Test {
         }
         addTestCase("constructor with valid config", \testConstructor());
         addTestCase("constructor rejects invalid config", \testInvalidConfig());
+        addTestCase("constructor checks the types of the SFTP configuration", \testInvalidSftpConfigTypes());
+        addTestCase("constructor checks the client address lists", \testAddressListEntries());
+        addTestCase("the client address lists are applied", \testAddressLists());
+        addTestCase("the client address lists apply to IPv4-mapped addresses", \testAddressListsMapped());
+        addTestCase("the types of the callback results are checked", \testCallbackResultTypes());
+        addTestCase("the type of the backend openRead data is checked", \testOpenReadDataTypes());
         addTestCase("server logger roundtrip", \testServerLogger());
         addTestCase("acceptSessionInfo rejects stopped server", \testAcceptStoppedServer());
         addTestCase("acceptSessionInfo times out with no client", \testAcceptTimeout());
@@ -1354,6 +1381,244 @@ class SshServerTest inherits QUnit::Test {
             };
             Qore::Ssh::SshServer server(config);
         });
+    }
+
+    testInvalidSftpConfigTypes() {
+        hash<auto> callback = {"path_policy_callback": "a string that is not a callback"};
+        hash<auto> policy = {"atomic_publish_policy": ("a list that is not a hash",)};
+        assertThrows("SSHSERVER-CONFIG-ERROR", sub() {
+            hash<SshServerConfig> config = getTestConfig();
+            config.sftp_config = callback;
+            Qore::Ssh::SshServer server(config);
+        });
+        assertThrows("SSHSERVER-CONFIG-ERROR", sub() {
+            hash<SshServerConfig> config = getTestConfig();
+            config.sftp_config = policy;
+            Qore::Ssh::SshServer server(config);
+        });
+    }
+
+    #! returns a configuration with the client address lists given
+    private hash<SshServerConfig> getAddressConfig(*list<string> allowed, *list<string> denied) {
+        hash<SshServerConfig> config = getTestConfig();
+        if (allowed) {
+            config.listeners[0].allowed_addresses = allowed;
+        }
+        if (denied) {
+            config.listeners[0].denied_addresses = denied;
+        }
+        return config;
+    }
+
+    testAddressListEntries() {
+        # an entry that is not valid is refused, also when it follows a valid one
+        list<string> invalid = (
+            "host.example", "10.0.0", "10.0.0.256", "10.0.0.0/", "10.0.0.0/abc", "10.0.0.0/8x", "10.0.0.0/-1",
+            "10.0.0.0/+8", "10.0.0.0/33", "10.0.0.0/8/8", "2001:db8::1", "",
+        );
+        foreach string entry in (invalid) {
+            list<string> entries = ("127.0.0.1", entry);
+            assertThrows("SSHLISTENER-CONFIG-ERROR", sub() {
+                Qore::Ssh::SshServer server(getAddressConfig(entries));
+            }, NOTHING, sprintf("allowed: %y", entry));
+            assertThrows("SSHLISTENER-CONFIG-ERROR", sub() {
+                Qore::Ssh::SshServer server(getAddressConfig(NOTHING, entries));
+            }, NOTHING, sprintf("denied: %y", entry));
+        }
+
+        list<string> valid = ("127.0.0.1", "10.0.0.0/8", "192.168.1.1/32", "0.0.0.0/0");
+        Qore::Ssh::SshServer server(getAddressConfig(valid, valid));
+        assertEq(1, server.getStatus().listener_count);
+    }
+
+    #! returns True if a client that connects from 127.0.0.1 is let in
+    private bool acceptsClient(hash<SshServerConfig> config) {
+        Qore::Ssh::SshServer server(config);
+        server.start();
+        on_exit server.stop();
+        Counter done = startClient(makeSshClientCommand(server.getStatus().listeners[0].bound_port));
+        *hash<SshSessionInfo> info = server.acceptSessionInfo(5000);
+        assertEq(0, done.waitForZero(10s), "SSH client process completed");
+        return exists info;
+    }
+
+    #! runs a client command in a thread; the counter returned is zero when the command has ended
+    private Counter startClient(string cmd) {
+        Counter done(1);
+        background sub() {
+            on_exit done.dec();
+            system(cmd);
+        }();
+        return done;
+    }
+
+    testAddressLists() {
+        assertTrue(acceptsClient(getAddressConfig()), "no lists");
+        assertTrue(acceptsClient(getAddressConfig(("10.0.0.0/8", "127.0.0.0/8"))), "allowed");
+        assertFalse(acceptsClient(getAddressConfig(("10.0.0.0/8",))), "not allowed");
+        assertFalse(acceptsClient(getAddressConfig(NOTHING, ("127.0.0.1",))), "denied");
+        assertTrue(acceptsClient(getAddressConfig(NOTHING, ("10.0.0.0/8",))), "not denied");
+        assertFalse(acceptsClient(getAddressConfig(("127.0.0.0/8",), ("127.0.0.1/32",))), "allowed and denied");
+    }
+
+    testAddressListsMapped() {
+        # an IPv6 socket that has the loopback address 127.0.0.1
+        hash<SshServerConfig> allowed = getAddressConfig(("127.0.0.0/8",));
+        allowed.listeners[0].bind_address = "::ffff:127.0.0.1";
+        assertTrue(acceptsClient(allowed), "allowed");
+        hash<SshServerConfig> denied = getAddressConfig(NOTHING, ("127.0.0.1",));
+        denied.listeners[0].bind_address = "::ffff:127.0.0.1";
+        assertFalse(acceptsClient(denied), "denied");
+    }
+
+    testCallbackResultTypes() {
+        code wrong = auto sub(auto arg) { return "a string that is not a hash"; };
+        string stdout_path = getTmpFile(".callback-types.out");
+        string stderr_path = getTmpFile(".callback-types.err");
+        on_exit {
+            cleanupFile(stdout_path);
+            cleanupFile(stderr_path);
+        }
+
+        {
+            hash<SshServerConfig> config = getTestConfig();
+            config.auth_callback = wrong;
+            Qore::Ssh::SshServer server(config);
+            server.start();
+            on_exit server.stop();
+            Counter done = startClient(makeSshClientCommand(server.getStatus().listeners[0].bound_port));
+            Qore::Ssh::SshSession session = server.acceptSession(5000);
+            assertThrows("SSHSERVER-AUTH-ERROR", sub() { server.authenticateSession(session, 5000); });
+            assertFalse(session.getInfo().authenticated, "not authenticated");
+            session.disconnect();
+            assertEq(0, done.waitForZero(10s), "SSH client process completed");
+        }
+
+        {
+            hash<SshServerConfig> config = getAuthCallbackConfig();
+            config.command_callback = wrong;
+            Qore::Ssh::SshServer server(config);
+            server.start();
+            on_exit server.stop();
+            Counter done = startClient(makeSshClientCommand(server.getStatus().listeners[0].bound_port));
+            Qore::Ssh::SshSession session = server.acceptSession(5000);
+            assertTrue(server.authenticateSession(session, 5000).accepted);
+            assertThrows("SSHSERVER-COMMAND-ERROR", sub() { server.dispatchCommandSession(session, 5000); });
+            session.disconnect();
+            assertEq(0, done.waitForZero(10s), "SSH client process completed");
+        }
+
+        {
+            hash<SshServerConfig> config = getSftpEnabledConfig();
+            config.sftp_factory_callback = wrong;
+            Qore::Ssh::SshServer server(config);
+            server.start();
+            on_exit server.stop();
+            Counter done = startClient(makeSshSubsystemClientCommand(server.getStatus().listeners[0].bound_port,
+                "sftp", stdout_path, stderr_path));
+            Qore::Ssh::SshSession session = server.acceptSession(5000);
+            assertTrue(server.authenticateSession(session, 15000).accepted);
+            assertThrows("SSHSERVER-SFTP-ERROR", sub() { server.dispatchSftpSession(session, 15000); });
+            session.disconnect();
+            assertEq(0, done.waitForZero(10s), "SSH client process completed");
+        }
+
+        {
+            hash<SshServerConfig> config = getSftpEnabledConfig();
+            config.sftp_config = {"path_policy_callback": wrong};
+            Qore::Ssh::SshServer server(config);
+            server.start();
+            on_exit server.stop();
+            Counter done = startClient(makeSshSubsystemClientCommand(server.getStatus().listeners[0].bound_port,
+                "sftp", stdout_path, stderr_path));
+            Qore::Ssh::SshSession session = server.acceptSession(5000);
+            assertTrue(server.authenticateSession(session, 15000).accepted);
+            Qore::Ssh::SftpSession sftp = server.dispatchSftpSession(session, 15000);
+            assertThrows("SSHSERVER-SFTP-ERROR", sub() {
+                server.evaluateSftpTransferRequest(sftp, <Qore::Ssh::SftpTransferRequest>{
+                    "session_info": sftp.getInfo(),
+                    "operation": "download",
+                    "path": "/incoming/file.dat",
+                });
+            });
+            sftp.close();
+            session.disconnect();
+            assertEq(0, done.waitForZero(10s), "SSH client process completed");
+        }
+    }
+
+    #! gets a file of a backend that returns the data given; returns the exit code of the client and the file
+    private hash<auto> getOpenReadData(auto open_data) {
+        OpenReadDataBackend backend(open_data);
+        Qore::Ssh::SshServer server(getSftpEnabledConfigWithBackend(backend));
+        server.start();
+        on_exit server.stop();
+        int port = server.getStatus().listeners[0].bound_port;
+        string batch_path = getTmpFile(".open-read-data.batch");
+        string stdout_path = getTmpFile(".open-read-data.out");
+        string stderr_path = getTmpFile(".open-read-data.err");
+        string target_path = getTmpFile(".open-read-data.target");
+        on_exit {
+            cleanupFile(batch_path);
+            cleanupFile(stdout_path);
+            cleanupFile(stderr_path);
+            cleanupFile(target_path);
+        }
+
+        writeTextFile(batch_path, sprintf("get /backend-entry.txt %s\nquit\n", target_path));
+        int sftp_rc = -1;
+        Counter done(1);
+        string cmd = makeSftpClientCommand(port, batch_path, stdout_path, stderr_path);
+        background sub() {
+            on_exit done.dec();
+            sftp_rc = system(cmd);
+        }();
+
+        Qore::Ssh::SshSession session = server.acceptSession(5000);
+        assertTrue(server.authenticateSession(session, 15000).accepted);
+        Qore::Ssh::SftpSession sftp = server.dispatchSftpSession(session, 15000);
+        Counter service_done(1);
+        background sub() {
+            on_exit service_done.dec();
+            try {
+                while (exists sftp.processNextRequest(15000)) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the client can end the session first
+                if (ex.err != "SFTPSESSION-STATE-ERROR") {
+                    rethrow;
+                }
+            }
+        }();
+        finishSftpClient(service_done, sftp, done);
+        session.disconnect();
+
+        bool opened = False;
+        foreach hash<auto> call in (backend.calls) {
+            if (call.method == "openRead") {
+                opened = True;
+            }
+        }
+        assertTrue(opened, "openRead() was called");
+        return {
+            "rc": sftp_rc,
+            "data": is_file(target_path) ? ReadOnlyFile::readTextFile(target_path) : NOTHING,
+        };
+    }
+
+    testOpenReadDataTypes() {
+        hash<auto> string_result = getOpenReadData("hello world\n");
+        assertEq(0, string_result.rc, "string data");
+        assertEq("hello world\n", string_result.data, "string data");
+        hash<auto> binary_result = getOpenReadData(binary("hello world\n"));
+        assertEq(0, binary_result.rc, "binary data");
+        assertEq("hello world\n", binary_result.data, "binary data");
+        hash<auto> list_result = getOpenReadData(("a list that is not data",));
+        assertNeq(0, list_result.rc, "list data");
+        assertEq(NOTHING, list_result.data, "list data");
+        hash<auto> hash_result = getOpenReadData({"key": "a hash that is not data"});
+        assertNeq(0, hash_result.rc, "hash data");
+        assertEq(NOTHING, hash_result.data, "hash data");
     }
 
     testAcceptStoppedServer() {
