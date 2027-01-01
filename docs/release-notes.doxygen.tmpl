@@ -1,5 +1,12 @@
 /** @page sshreleasenotes Release Notes
 
+    @section sshv111 Ssh Module Version 1.1.1
+    - values in log messages are converted to UTF-8 from the encoding of their string
+    - @ref Qore::Ssh::SftpSession::publishLocalFile() "SftpSession::publishLocalFile()" and
+      @ref Qore::Ssh::SftpSession::retrieveLocalFile() "SftpSession::retrieveLocalFile()" check the source before they
+      make a directory or change the target: a source that does not exist has the reason of the system in its error, and
+      a copy of a directory, or of a file onto itself, is refused and leaves the target as it is
+
     @section sshv110 Ssh Module Version 1.1.0
     - values from the client are escaped in log messages, and a value that has a space, a quote or \c "=" is put in
       quotes; see @ref Qore::Ssh::SshServer::formatLogValue() "SshServer::formatLogValue()", which applications can use

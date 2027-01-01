@@ -1035,7 +1035,7 @@ std::string ssh_log_value(const std::string& value, size_t max_bytes) {
 }
 
 std::string ssh_log_value(const QoreString& value, size_t max_bytes) {
-    return ssh_log_value(ssh_get_string(value), max_bytes);
+    return ssh_log_value(ssh_get_utf8_string(value), max_bytes);
 }
 
 void ssh_log_message(QoreObject* logger, int level, const std::string& msg) {
@@ -1061,6 +1061,17 @@ void ssh_log_message(QoreObject* logger, int level, const std::string& msg) {
 
 std::string ssh_get_string(const QoreString& str) {
     return std::string(str.c_str(), str.size());
+}
+
+std::string ssh_get_utf8_string(const QoreString& str) {
+    // a value that cannot be converted is no error of the call that logs it
+    ExceptionSink xsink;
+    TempEncodingHelper utf8(str, QCS_UTF8, &xsink);
+    if (xsink) {
+        xsink.clear();
+        return ssh_get_string(str);
+    }
+    return ssh_get_string(**utf8);
 }
 
 int ssh_check_string(const std::string& str, const char* err, const char* what, ExceptionSink* xsink) {

@@ -42,6 +42,8 @@ class SftpSessionLinksTest inherits QUnit::Test {
         addTestCase("paths with a zero byte", \testZeroByte());
         addTestCase("paths outside the root directory", \testOutside());
         addTestCase("the source of a move is a regular file", \testMoveSource());
+        addTestCase("the source is checked before a directory is made", \testSourceFirst());
+        addTestCase("a copy of a file onto itself is refused", \testSameFile());
         addTestCase("a move in a sandbox needs the right to delete the source", \testMoveAccess());
         set_return_value(main());
     }
@@ -339,6 +341,58 @@ class SftpSessionLinksTest inherits QUnit::Test {
         assertEq(before, getTree());
     }
 
+    testSourceFirst() {
+        # a source that does not exist has the reason of the system in each way; nothing is made for the target
+        string missing = tmp.path + "/missing";
+        foreach *string session_root in ((root, NOTHING, tmp.path + "/new-root")) {
+            string base = session_root ?? tmp.path;
+            foreach hash<auto> way in (Ways) {
+                SftpSession session = getSession(session_root, base + "/new/dir/file", way.atomic);
+                checkSource(way.move ? "SFTP-ATOMIC-PUBLISH-ERROR" : "SFTPSESSION-FILESYSTEM-ERROR", missing, ENOENT,
+                    \session.publishLocalFile(), (missing, way.move));
+                assertEq(NOTHING, hstat(base + "/new"), way.name);
+            }
+        }
+        assertEq(NOTHING, hstat(tmp.path + "/new-root"));
+        foreach *string session_root in ((root, NOTHING)) {
+            foreach bool move in ((False, True)) {
+                checkSource("SFTPSESSION-FILESYSTEM-ERROR", root + "/dir/missing", ENOENT, \retrieve(),
+                    (session_root, root + "/dir/missing", tmp.path + "/new/dir/file", move));
+                assertEq(NOTHING, hstat(tmp.path + "/new"));
+            }
+        }
+
+        # a copy of a directory does not change the target
+        foreach *string session_root in ((root, NOTHING)) {
+            SftpSession session = getSession(session_root, root + "/dir/file", False);
+            checkSource("SFTPSESSION-FILESYSTEM-ERROR", outside, EISDIR, \session.publishLocalFile(), (outside,));
+            checkSource("SFTPSESSION-FILESYSTEM-ERROR", root + "/dir", EISDIR, \retrieve(),
+                (session_root, root + "/dir", outside + "/file", False));
+        }
+        SftpSession atomic = getSession(root, root + "/dir/file", True);
+        assertThrows("SFTP-ATOMIC-PUBLISH-ERROR", \atomic.publishLocalFile(), (outside,));
+        assertEq("inside", ReadOnlyFile::readTextFile(root + "/dir/file"));
+        assertEq("outside", ReadOnlyFile::readTextFile(outside + "/file"));
+    }
+
+    testSameFile() {
+        # the same path, and another path through a link above the file
+        foreach *string session_root in ((root, NOTHING)) {
+            foreach string other in ((root + "/dir/file", root + "/to-inside/file")) {
+                SftpSession session = getSession(session_root, root + "/dir/file", False);
+                assertThrows("SFTPSESSION-FILESYSTEM-ERROR", "source and destination are the same file",
+                    \session.publishLocalFile(), (other,));
+                assertThrows("SFTPSESSION-FILESYSTEM-ERROR", "source and destination are the same file", \retrieve(),
+                    (session_root, root + "/dir/file", other, False));
+                assertEq("inside", ReadOnlyFile::readTextFile(root + "/dir/file"), other);
+            }
+        }
+        # a longer target is replaced completely
+        writeFile(root + "/long", strmul("x", 100));
+        publish(root, root + "/long", Ways[0], "short");
+        assertEq("short", ReadOnlyFile::readTextFile(root + "/long"));
+    }
+
     testMoveAccess() {
         string dir = realpath(tmp.path);
         string source = dir + "/source";
@@ -392,6 +446,17 @@ class SftpSessionLinksTest inherits QUnit::Test {
 
     private retrieve(*string session_root, string path, string target, bool move) {
         assertTrue(getSession(session_root, path, False).retrieveLocalFile(target, move).completed);
+    }
+
+    #! checks the error for a source that cannot be used
+    private checkSource(string err, string source, int code_number, code f, list<auto> args) {
+        try {
+            call_function_args(f, args);
+            fail("the source was used");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err);
+            assertEq(sprintf("cannot use source file '%s': %s", source, strerror(code_number)), ex.desc);
+        }
     }
 
     #! checks the refusal, which does not have the target of a link

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.5...3.31)
 
-project(qore-ssh-module VERSION 1.1.0)
+project(qore-ssh-module VERSION 1.1.1)
 
 include(CheckCXXCompilerFlag)
 find_package(Qore 3.0 REQUIRED)

@@ -111,10 +111,17 @@ class SftpBackendNamesTest inherits QUnit::Test {
     }
 
     testPrincipal() {
-        RecordingLoggerInterface logger();
-        request(new NamesBackend({}), ((RealPath, "/"),), logger, "alice\0 or not");
-        assertEq(1, (map True, logger.events, $1.message.startsWith("SshServer dispatchSftpSession session_id=")
-            && $1.message =~ / principal="alice\\x00 or not"$/).size());
+        # the message has every character of a name, in each encoding
+        foreach hash<auto> row in ((
+            {"principal": "alice\0 or not", "log": "\"alice\\x00 or not\""},
+            {"principal": convert_encoding("René", "ISO-8859-1"), "log": "René"},
+            {"principal": convert_encoding("René\0 or not", "ISO-8859-1"), "log": "\"René\\x00 or not\""},
+        )) {
+            RecordingLoggerInterface logger();
+            request(new NamesBackend({}), ((RealPath, "/"),), logger, row.principal);
+            assertEq(1, (map True, logger.events, $1.message.startsWith("SshServer dispatchSftpSession session_id=")
+                && $1.message.endsWith(" principal=" + row.log)).size(), row.log);
+        }
     }
 
     testLoginDecision() {

@@ -3051,16 +3051,7 @@ logger.warn("%s", sprintf("rejected user %s", SshServer::formatLogValue(ctx.user
     @return the value for a log message
  */
 static string SshServer::formatLogValue(string value, int max_bytes = 256) [flags=CONSTANT] {
-    // bytes that cannot be converted are escaped
-    ExceptionSink conversion;
-    TempEncodingHelper str(value, QCS_UTF8, &conversion);
-    const QoreString* s = value;
-    if (conversion) {
-        conversion.clear();
-    } else {
-        s = *str;
-    }
-    return new QoreStringNode(ssh_log_value(*s, max_bytes > 0 ? static_cast<size_t>(max_bytes) : 0), QCS_UTF8);
+    return new QoreStringNode(ssh_log_value(*value, max_bytes > 0 ? static_cast<size_t>(max_bytes) : 0), QCS_UTF8);
 }
 
 //! Starts the SSH server

@@ -11,7 +11,7 @@
 %bcond_without tests
 %bcond_without docs
 Name: qore-ssh-module
-Version: 1.1.0
+Version: 1.1.1
 Release: 1%{?dist}
 Summary: SSH servers and virtual SFTP services for Qore
 License: LGPL-2.1-or-later AND MIT
@@ -23,6 +23,8 @@ BuildRequires: make
 BuildRequires: gcc-c++
 BuildRequires: pkgconfig(libssh) >= 0.11
 BuildRequires: qore-devel >= 3.0.0~
+BuildRequires: qore-msgpack-module
+BuildRequires: qore-xml-module
 BuildRequires: qore-rpm-macros >= 3.0.0~
 BuildRequires: python3
 %if %{with tests}
@@ -110,6 +112,11 @@ qore-data-provider-i18n --no-color --check-source-tree --require-standard-locale
 %doc %{_docdir}/%{name}-doc/
 %endif
 %changelog
+* Fri Jan 01 2027 David Nichols <david@qore.org> - 1.1.1-1
+- Build with qore-msgpack-module and qore-xml-module for DataProvider.
+- Write log values of each encoding in UTF-8.
+- Check the source of a local file transfer before anything is made for the target.
+
 * Fri Jan 01 2027 David Nichols <david@qore.org> - 1.1.0-1
 - Write values from clients in one form in log messages.
 - Apply the root directory and the read-only setting of the server to every SFTP session.

@@ -89,6 +89,9 @@ class LogValuesTest inherits QUnit::Test {
         }
         # a value in another encoding
         assertEq("Jiří", Qore::Ssh::SshServer::formatLogValue(convert_encoding("Jiří", "ISO-8859-2")));
+        assertEq("\"Jiří\\x00 b\"", Qore::Ssh::SshServer::formatLogValue(convert_encoding("Jiří\0 b", "ISO-8859-2")));
+        # a value that ends in the middle of a character cannot be converted: its bytes are escaped
+        assertEq("a\\x00\\xff", Qore::Ssh::SshServer::formatLogValue(binary_to_string(<6100ff>, "UTF-16LE")));
     }
 
     testLimit() {
