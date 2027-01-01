@@ -27,6 +27,10 @@
     |\c stat()|@ref Qore::Ssh::SftpPathRequest "SftpPathRequest"|@ref Qore::Ssh::SftpPathInfo "SftpPathInfo"|Return file or directory metadata for a path
     |\c list()|@ref Qore::Ssh::SftpPathRequest "SftpPathRequest"|@ref Qore::Ssh::SftpListResult "SftpListResult"|Return directory listing entries
 
+    A name must not have a zero byte: \c list() entries with such a \c filename are left out of the answer, and a
+    \c target_path of \c readlink() or a \c path of \c stat() for a \c REALPATH request with one is answered with
+    \c SSH_FX_FAILURE. A \c long_name that is empty or has a zero byte is replaced with the \c filename.
+
     <b>Optional Methods</b>
 
     |!Method|!Request Type|!Purpose

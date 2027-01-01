@@ -1449,12 +1449,18 @@ public:
                 return -1;
             }
 
-            std::string name_value = filename_str->c_str();
+            const std::string name_value = ssh_get_string(**filename_str);
+            // a weak reference can lead to another name than when the directory was opened
+            if (ssh_check_string(name_value, "SFTPSESSION-BACKEND-ERROR", "the name of a directory entry", xsink)) {
+                return -1;
+            }
             std::string long_name_value = name_value;
             if (long_name.getType() == NT_STRING) {
                 QoreStringValueHelper long_name_str(long_name);
-                if (long_name_str->strlen()) {
-                    long_name_value = long_name_str->c_str();
+                // a text for display: the name stands for one that is empty or has a zero byte
+                const std::string text = ssh_get_string(**long_name_str);
+                if (!text.empty() && text.find('\0') == std::string::npos) {
+                    long_name_value = text;
                 }
             }
             ssh_sftp_write_u32_be(body, static_cast<uint32_t>(name_value.size()));
@@ -1684,6 +1690,40 @@ public:
         return cls && cls->findMethod(method);
     }
 
+    //! returns the entries of a directory without those whose name has a zero byte, which no client can use
+    /** An entry that is not valid stays in the list: it is refused when it is sent
+    */
+    QoreListNode* getUsableEntries(const QoreListNode& entries, const std::string& path, ExceptionSink* xsink) const {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+        for (size_t i = 0, e = entries.size(); i < e; ++i) {
+            if (!(i % 100) && qore_check_cancel(xsink, "reading the entries of an SFTP directory")) {
+                return nullptr;
+            }
+            const QoreValue entry = entries.retrieveEntry(i);
+            ExceptionSink entry_xsink;
+            QoreCheckedValueHolder entry_holder(&entry_xsink);
+            const QoreHashNode* h = entry_holder.resolve<const QoreHashNode>(entry, "SFTPSESSION-BACKEND-ERROR",
+                "directory entry %zu", i);
+            entry_xsink.clear();
+            if (h) {
+                const QoreValue filename = h->getKeyValue("filename");
+                if (filename.getType() == NT_STRING
+                        && ssh_get_string(**QoreStringValueHelper(filename)).find('\0') != std::string::npos) {
+                    continue;
+                }
+            }
+            rv->push(entry.refSelf(), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
+        }
+        if (rv->size() != entries.size()) {
+            logWarn("SFTP directory entries left out, as their names have a zero byte: path=" + ssh_log_value(path)
+                + " count=" + std::to_string(entries.size() - rv->size()));
+        }
+        return rv.release();
+    }
+
     int handleBackendOpenDir(int request_id, const std::string& normalized_path, ExceptionSink* xsink) {
         logDetail("SFTP opendir path=" + ssh_log_value(normalized_path));
         ReferenceHolder<QoreHashNode> typed_backend_req(new QoreHashNode(hashdeclSftpPathRequest, xsink), xsink);
@@ -1713,11 +1753,17 @@ public:
             return sendStatus(request_id, SSH_FX_FAILURE, "backend list result is missing entries", "en", xsink);
         }
 
+        ReferenceHolder<QoreListNode> names(getUsableEntries(*entries, normalized_path, xsink), xsink);
+        if (!names) {
+            return -1;
+        }
+
         std::string handle;
         {
             std::lock_guard<std::mutex> lock(m);
             handle = "dir-" + std::to_string(next_dir_handle_id++);
-            dir_handles.emplace(handle, std::unique_ptr<DirectoryHandleState>(new DirectoryHandleState(entries->copy())));
+            std::unique_ptr<DirectoryHandleState> state(new DirectoryHandleState(names.release()));
+            dir_handles.emplace(handle, std::move(state));
         }
 
         return sendHandle(request_id, handle, xsink);
@@ -2471,7 +2517,10 @@ public:
             return sendStatus(request_id, SSH_FX_FAILURE, "backend did not return target_path", "en", xsink);
         }
         QoreStringValueHelper target_str(target_val);
-        std::string target = target_str->c_str();
+        const std::string target = ssh_get_string(**target_str);
+        if (target.find('\0') != std::string::npos) {
+            return sendStatus(request_id, SSH_FX_FAILURE, "backend result is invalid", "en", xsink);
+        }
         return sendName(request_id, target, target, xsink);
     }
 
@@ -2685,8 +2734,14 @@ public:
                 if (backend_path.getType() == NT_STRING) {
                     QoreStringValueHelper str(backend_path);
                     if (str->strlen()) {
-                        final_path = str->c_str();
+                        final_path = ssh_get_string(**str);
                     }
+                }
+                if (final_path.find('\0') != std::string::npos) {
+                    if (sendStatus(request_id, SSH_FX_FAILURE, "backend result is invalid", "en", xsink)) {
+                        return nullptr;
+                    }
+                    return msg.release();
                 }
                 if (sendName(request_id, final_path, final_path, xsink)) {
                     return nullptr;
