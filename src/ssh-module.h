@@ -505,7 +505,7 @@ DLLLOCAL int ssh_sftp_session_clear_transfer_info(const QoreObject* sftp_obj, Ex
 #define SSH_LOG_TEXT_BYTES 1024
 //! Returns a value from a client for a log message; see SshServer::formatLogValue()
 DLLLOCAL std::string ssh_log_value(const std::string& value, size_t max_bytes = SSH_LOG_TEXT_BYTES);
-//! Returns a value with all of its bytes for a log message
+//! Returns a value with all of its characters for a log message; see ssh_get_utf8_string()
 DLLLOCAL std::string ssh_log_value(const QoreString& value, size_t max_bytes = SSH_LOG_TEXT_BYTES);
 //! A C string ends at the first zero byte of a value: give the string itself
 std::string ssh_log_value(const char* value, size_t max_bytes = SSH_LOG_TEXT_BYTES) = delete;
@@ -538,6 +538,10 @@ DLLLOCAL int ssh_sftp_refuse_limit(const char* source, const char* limit, const 
 DLLLOCAL bool ssh_path_is_within(const std::string& dir, const std::string& path);
 //! Returns a string with all of its bytes, unlike \c QoreString::c_str(), which ends at the first zero byte
 DLLLOCAL std::string ssh_get_string(const QoreString& str);
+//! Returns a string in UTF-8 with all of its characters, also zero bytes, for a log message
+/** A string that cannot be converted is returned with the bytes that it has; no exception is raised
+*/
+DLLLOCAL std::string ssh_get_utf8_string(const QoreString& str);
 //! Checks a string that a C function gets, which would end at a zero byte
 /** @param str the string, as ssh_get_string() returns it
     @param err the error code

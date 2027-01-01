@@ -187,9 +187,11 @@ class SftpServerLimitsTest inherits QUnit::Test {
         on_exit peer.close();
         SshSession session = peer.accept();
         string id = session.getInfo().session_id;
-        getRefusal(sub () { decide(session, "a\nb", {"mode": "enabled", "root_dir": root + "2"}); });
+        getRefusal(sub () {
+            decide(session, convert_encoding("é\nb", "ISO-8859-1"), {"mode": "enabled", "root_dir": root + "2"});
+        });
         list<string> messages = peer.getWarnings();
-        assertEq((sprintf("SshServer SFTP session refused session_id=%s username=a\\nb limit=root_dir", id),), messages);
+        assertEq((sprintf("SshServer SFTP session refused session_id=%s username=é\\nb limit=root_dir", id),), messages);
         # the server has no read-only setting: the login can ask for writing
         decide(session, "alice", {"mode": "enabled", "root_dir": root, "read_only": False});
         assertEq(1, peer.getWarnings().size());
