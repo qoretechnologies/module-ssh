@@ -27,6 +27,10 @@
     |\c stat()|@ref Qore::Ssh::SftpPathRequest "SftpPathRequest"|@ref Qore::Ssh::SftpPathInfo "SftpPathInfo"|Return file or directory metadata for a path
     |\c list()|@ref Qore::Ssh::SftpPathRequest "SftpPathRequest"|@ref Qore::Ssh::SftpListResult "SftpListResult"|Return directory listing entries
 
+    A name must not have a zero byte: \c list() entries with such a \c filename are left out of the answer, and a
+    \c target_path of \c readlink() or a \c path of \c stat() for a \c REALPATH request with one is answered with
+    \c SSH_FX_FAILURE. A \c long_name that is empty or has a zero byte is replaced with the \c filename.
+
     <b>Optional Methods</b>
 
     |!Method|!Request Type|!Purpose
@@ -55,6 +59,42 @@
     Keep abort callbacks bounded to local cleanup, including observers they invoke. Queue longer
     observer work for a separate consumer.
 
+    @section sshsftplimits Limits of the Server
+
+    The \c root_dir and \c read_only values in
+    @ref Qore::Ssh::SshServerConfig "SshServerConfig.sftp_config" apply to every SFTP session of the server.  The
+    \c sftp_policy of a login decision and the result of \c sftp_factory_callback can only narrow them:
+
+    |!Value of the session|!Result
+    |not given, or given without a value|the value of the server applies
+    |\c root_dir: the directory of the server, or one below it|accepted
+    |\c root_dir: any other directory, or one that does not exist|refused
+    |\c read_only \c True, or the mode \c "read-only"|accepted
+    |\c read_only \c False, when the server is read-only|refused
+
+    The mode \c "enabled" allows SFTP and does not ask for writing.
+
+    A session that is refused raises \c SSH-SFTP-LIMIT-ERROR, and the server logs one warning with the session, the
+    login name and the name of the limit.  The login decision is checked before the client gets its answer and again
+    when the SFTP session starts, and the result of the factory callback when it is applied.
+
+    Directories are compared after \c ".." and links are resolved, and
+    @ref Qore::Ssh::SftpSessionInfo "SftpSessionInfo.root_dir" is the path without links.  If the directory of the
+    server does not exist, no SFTP session is allowed.
+
+    A backend that does not serve local files has no root directory: leave \c root_dir out of \c sftp_config.
+    \c read_only applies to it as well: a request of the client that changes anything is refused before the backend is
+    called.  The limits apply to the client; the program of the server is not limited when it calls
+    @ref Qore::Ssh::SftpSession::submit() "SftpSession::submit()" or
+    @ref Qore::Ssh::SftpSession::setBackend() "SftpSession::setBackend()".
+
+    The directory is also checked when a local file is used: if it is replaced by a link after the session has
+    started, the session can use nothing below it.
+
+    A server without these values sets no limit.  A \c root_dir in \c sftp_config that is empty or has a zero byte is
+    refused with \c SSHSERVER-CONFIG-ERROR when the server is created.  An empty \c root_dir of a login decision or a factory result
+    is refused if the server has a directory; otherwise the session has no root directory.
+
     @section sshstagedexchange Staged inbound publications
 
     Set <tt>publication_database</tt> on an SFTP server connection to an absolute filename in
@@ -73,6 +113,15 @@
     For a local atomic copy, supply a fresh temporary sibling in a trusted directory.
     The helper reserves it as a private directory, so another local publication cannot
     replace the payload while it is being copied. A failed copy releases its reservation.
+
+    If the session has a root directory, <tt>publishLocalFile()</tt> and <tt>retrieveLocalFile()</tt> refuse a path
+    below it that has a link, also if the target of the link is inside and also if the program of the server gives
+    the path. A path outside the root directory, which only the program of the server can choose, is used as it is. So
+    is a path that reaches a directory below the root directory through a link that is not below it. A relative path
+    counts from the working directory of the server, and a path below the root directory that ends with \c "/" or
+    \c "/." is refused, as it names a directory. The path of the root directory is resolved once for each call; a
+    directory in it or below it that is then replaced with a link is refused. The server needs the right to search these
+    directories, not to read them, except on a system that has neither \c O_PATH nor \c O_SEARCH.
 
     A producer creates a unique filename under <tt>/staging</tt>, writes consecutively from
     offset zero and closes it. Before rename, verify successful writes and close and compare

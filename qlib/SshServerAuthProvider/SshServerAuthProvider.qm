@@ -25,11 +25,11 @@
 %requires qore >= 2.3
 %modern
 
-%requires(reexport) ssh
+%requires(reexport) ssh >= 1.1
 %requires(reexport) Logger
 
 module SshServerAuthProvider {
-    version = "0.1";
+    version = "0.2";
     desc = "typed auth-provider abstractions and built-in config-driven SSH auth implementations";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -124,6 +124,9 @@ module SshServerAuthProvider {
 */
 
 /** @page sshserverauthproviderreleasenotes SshServerAuthProvider Release Notes
+
+    @section sshserverauthproviderv02 SshServerAuthProvider Module Version 0.2
+    - values from the client are escaped in log messages
 
     @section sshserverauthproviderv01 SshServerAuthProvider Module Version 0.1
     - initial release
@@ -295,7 +298,7 @@ public namespace SshServerAuthProvider {
         }
 
         hash<Qore::Ssh::SshAuthDecision> authenticate(hash<Qore::Ssh::SshAuthContextInfo> ctx) {
-            logDetail(sprintf("ssh auth attempt method=%s username=%s", ctx.auth_method, ctx.username));
+            logDetail(sprintf("ssh auth attempt method=%s username=%s", ctx.auth_method, logName(ctx.username)));
 
             # H-5: the entire decision must fail closed.  Any exception escaping the method
             # logic (including from a user-supplied validator) is converted into an explicit
@@ -334,18 +337,19 @@ public namespace SshServerAuthProvider {
                 }
             } catch (hash<ExceptionInfo> ex) {
                 logWarn(sprintf("ssh auth error method=%s username=%s: %s: %s (rejecting, fail-closed)",
-                    ctx.auth_method, ctx.username, ex.err, ex.desc));
+                    ctx.auth_method, logName(ctx.username), logText(ex.err), logText(ex.desc)));
                 return makeRejectedDecision(
                     sprintf("authentication failed: %s", ex.err), NOTHING, ctx.username);
             }
 
             if (decision.accepted) {
                 logInfo(sprintf("ssh auth accepted method=%s username=%s principal=%s partial=%s",
-                    ctx.auth_method, ctx.username, decision.principal ?? ctx.username,
+                    ctx.auth_method, logName(ctx.username), logName(decision.principal ?? ctx.username),
                     decision.partial ? "true" : "false"));
             } else {
                 logWarn(sprintf("ssh auth rejected method=%s username=%s: %s",
-                    ctx.auth_method, ctx.username, decision.message ?? "authentication rejected"));
+                    ctx.auth_method, logName(ctx.username),
+                    logText(decision.message ?? "authentication rejected")));
             }
             return decision;
         }
@@ -486,7 +490,7 @@ public namespace SshServerAuthProvider {
                     completed = candidate;
                 } else {
                     logWarn(sprintf("ignoring unsigned/forged MFA completed-methods state for "
-                        "username=%s (fail-closed)", ctx.username));
+                        "username=%s (fail-closed)", logName(ctx.username)));
                 }
             }
 
@@ -581,6 +585,16 @@ public namespace SshServerAuthProvider {
                 } catch (auto e) {
                 }
             }
+        }
+
+        #! Returns a name from the client for a log message
+        private static string logName(*string name) {
+            return Qore::Ssh::SshServer::formatLogValue(name ?? "");
+        }
+
+        #! Returns a text that can have values from the client for a log message
+        private static string logText(*string text) {
+            return Qore::Ssh::SshServer::formatLogValue(text ?? "", 1024);
         }
 
         private nothing logInfo(string message) {

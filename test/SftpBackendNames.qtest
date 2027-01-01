@@ -1,0 +1,351 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2027 Qore Technologies, s.r.o.
+
+%requires qore >= 3.0
+%prepend-module-path "${SCRIPT_DIR}/../qlib"
+%append-module-path "${SCRIPT_DIR}"
+%requires FsUtil
+%requires QUnit
+%requires Util
+%requires Logger
+%requires ssh
+%requires TestLoggerInterface
+
+%allow-weak-references
+%exec-class SftpBackendNamesTest
+
+#! Names with a zero byte are not shortened: those of a backend do not get to the client, and the log has every byte
+class SftpBackendNamesTest inherits QUnit::Test {
+    private {
+        TmpDir tmp();
+
+        # packet types and codes of SFTP version 3
+        const Init = 1;
+        const OpenDir = 11;
+        const ReadDir = 12;
+        const RealPath = 16;
+        const ReadLink = 19;
+        const Version = 2;
+        const Status = 101;
+        const Handle = 102;
+        const Name = 104;
+        const Eof = 1;
+        const Failure = 4;
+    }
+
+    constructor() : Test("SftpBackendNamesTest", "1.0", \ARGV) {
+        addTestCase("entries of a directory", \testEntries());
+        addTestCase("entries that are weak references", \testWeakEntries());
+        addTestCase("target of a link", \testLinkTarget());
+        addTestCase("path of a REALPATH answer", \testRealPath());
+        addTestCase("principal in the log", \testPrincipal());
+        addTestCase("names of a login decision", \testLoginDecision());
+        set_return_value(main());
+    }
+
+    testEntries() {
+        RecordingLoggerInterface logger();
+        # more names that are left out than one answer holds
+        list<hash<auto>> entries = map ("filename": sprintf("file\0%d", $1), "size": $1), xrange(0, 100);
+        entries += {"filename": "one", "size": 1};
+        entries += {"filename": "two\0"};
+        entries += {"filename": "two", "long_name": "two\0 or more"};
+        entries += {"filename": "three", "long_name": "number three"};
+        list<hash<auto>> answers = request(new NamesBackend({"entries": entries}), (
+            (OpenDir, "/"), (ReadDir, "dir-1"), (ReadDir, "dir-1"),
+        ), logger);
+        assertEq(Handle, answers[0].type);
+        assertEq({"type": Name, "names": (("one", "one"), ("two", "two"), ("three", "number three"))}, answers[1]);
+        assertEq({"type": Status, "code": Eof}, answers[2]);
+        # one warning, without the names
+        assertEq(("SFTP directory entries left out, as their names have a zero byte: path=/ count=101",),
+            (map $1.message, logger.events, $1.level == "warn" && $1.message =~ /directory entries/));
+
+        # a directory with no other names, and one without any
+        foreach list<auto> row in (((entries[0],), ())) {
+            answers = request(new NamesBackend({"entries": row}), ((OpenDir, "/"), (ReadDir, "dir-1")));
+            assertEq({"type": Status, "code": Eof}, answers[1]);
+        }
+    }
+
+    testWeakEntries() {
+        # an entry is used or left out as one that is not a weak reference
+        foreach hash<auto> row in ((
+            {"name": "two", "names": (("one", "one"), ("two", "two"))},
+            {"name": "two\0", "names": (("one", "one"),)},
+        )) {
+            list<hash<auto>> answers = request(new WeakNamesBackend(row.name), ((OpenDir, "/"), (ReadDir, "dir-1")));
+            assertEq({"type": Name, "names": row.names}, answers[1], sprintf("%y", row.name));
+        }
+
+        # the name changes after the directory was opened: the session ends, and the client does not get a name
+        WeakNamesBackend backend("two", "two\0 or more");
+        try {
+            request(backend, ((OpenDir, "/"), (RealPath, "/file"), (ReadDir, "dir-1")));
+            fail("the name was used");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SFTPSESSION-BACKEND-ERROR", ex.err);
+            assertEq("the name of a directory entry must not have a zero byte", ex.desc);
+        }
+        assertTrue(backend.changed);
+    }
+
+    testLinkTarget() {
+        foreach string target in (("/target\0", "/target\0/file", "\0")) {
+            assertEq(({"type": Status, "code": Failure},),
+                request(new NamesBackend({"target_path": target}), ((ReadLink, "/link"),)), sprintf("%y", target));
+        }
+        assertEq(({"type": Name, "names": (("/target", "/target"),)},),
+            request(new NamesBackend({"target_path": "/target"}), ((ReadLink, "/link"),)));
+    }
+
+    testRealPath() {
+        foreach string path in (("/dir\0", "/dir\0/file", "\0")) {
+            assertEq(({"type": Status, "code": Failure},),
+                request(new NamesBackend({"path": path}), ((RealPath, "/file"),)), sprintf("%y", path));
+        }
+        assertEq(({"type": Name, "names": (("/dir", "/dir"),)},),
+            request(new NamesBackend({"path": "/dir"}), ((RealPath, "/file"),)));
+    }
+
+    testPrincipal() {
+        RecordingLoggerInterface logger();
+        request(new NamesBackend({}), ((RealPath, "/"),), logger, "alice\0 or not");
+        assertEq(1, (map True, logger.events, $1.message.startsWith("SshServer dispatchSftpSession session_id=")
+            && $1.message =~ / principal="alice\\x00 or not"$/).size());
+    }
+
+    testLoginDecision() {
+        # a name is compared with all of its bytes
+        foreach hash<auto> row in ((
+            {"mode": "subsystem-only", "allowed": "sftp"},
+            {"mode": "subsystem-only\0 or not", "allowed": "sftp",
+                "message": "the session command policy does not allow subsystem execution"},
+            {"mode": "subsystem-only", "allowed": "sftp\0 or not",
+                "message": "the requested subsystem is not allowed"},
+        )) {
+            hash<SshCommandResult> result = requestSubsystem(<SshAuthDecision>{
+                "accepted": True,
+                "principal": "alice",
+                "command_policy": {"mode": row.mode, "allowed_subsystems": (row.allowed,)},
+            });
+            assertEq(!row.message, result.accepted, sprintf("%y", row));
+            assertEq(row.message, result.message, sprintf("%y", row));
+        }
+
+        assertThrows("SSHAUTHCONTEXT-ARG-ERROR", "unsupported auth method .*password", \requestSubsystem(),
+            (<SshAuthDecision>{"accepted": False, "allowed_auth_methods": ("password\0 or not",)},));
+    }
+
+    #! lets a client ask for the SFTP subsystem, and returns the answer of the server
+    private hash<SshCommandResult> requestSubsystem(hash<SshAuthDecision> decision) {
+        string base = tmp.path + "/" + get_random_string(12);
+        File f();
+        f.open2(base + ".in", O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.close();
+        SshServer server = createServer(new RecordingLoggerInterface(), decision);
+        server.start();
+        int port = server.getStatus().listeners[0].bound_port;
+        Counter client(1);
+        # the client ends with its connection
+        on_exit {
+            server.stop();
+            client.waitForZero();
+        }
+        background startClient(port, base, client);
+        *SshSession session = server.acceptSession(15000);
+        if (!session) {
+            throw "TEST-ERROR", "the client did not connect";
+        }
+        on_exit session.disconnect();
+        server.authenticateSession(session, 15000);
+        *hash<SshCommandResult> result = server.dispatchCommandSession(session, 15000);
+        if (!result) {
+            throw "TEST-ERROR", "the client did not ask for the subsystem";
+        }
+        return result;
+    }
+
+    #! sends requests to a server with the backend given, and returns an answer for each one
+    private list<hash<auto>> request(NamesBackend backend, list<list<auto>> requests,
+            LoggerInterface logger = new RecordingLoggerInterface(), string principal = "alice") {
+        # INIT with version 3
+        binary data = packet(Init, 3.encodeMsb(4));
+        foreach list<auto> req in (requests) {
+            data += packet(req[0], ($# + 1).encodeMsb(4) + field(req[1]));
+        }
+        string base = tmp.path + "/" + get_random_string(12);
+        File f();
+        f.open2(base + ".in", O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(data);
+        f.close();
+
+        SshServer server = createServer(logger, <SshAuthDecision>{
+            "accepted": True,
+            "principal": principal,
+            "command_policy": {"mode": "subsystem-only", "allowed_subsystems": ("sftp",)},
+            "sftp_policy": {"mode": "enabled"},
+        }, backend);
+        server.start();
+        int port = server.getStatus().listeners[0].bound_port;
+        Counter client(1);
+        # the client ends with its connection
+        on_exit {
+            server.stop();
+            client.waitForZero();
+        }
+        background startClient(port, base, client);
+        *SshSession session = server.acceptSession(15000);
+        if (!session) {
+            throw "TEST-ERROR", "the client did not connect";
+        }
+        on_exit session.disconnect();
+        server.authenticateSession(session, 15000);
+        *SftpSession sftp = server.dispatchSftpSession(session, 15000);
+        if (!sftp) {
+            throw "TEST-ERROR", "the client did not start SFTP";
+        }
+        while (sftp.processNextRequest(15000)) {
+        }
+        sftp.close();
+        session.disconnect();
+        client.waitForZero();
+
+        list<hash<auto>> answers = getAnswers(ReadOnlyFile::readBinaryFile(base + ".out"));
+        assertEq(Version, answers[0].type);
+        assertEq(requests.size() + 1, answers.size());
+        return cast<list<hash<auto>>>(answers[1..]);
+    }
+
+    private static SshServer createServer(LoggerInterface logger, hash<SshAuthDecision> decision,
+            *NamesBackend backend) {
+        return new SshServer(<SshServerConfig>{
+            "name": "names",
+            "listeners": (
+                <SshListenerConfig>{
+                    "name": "main",
+                    "bind_address": "127.0.0.1",
+                    "port": 0,
+                    "host_keys": (get_script_dir() + "/data/ssh_host_ed25519_key",),
+                    "enabled_auth_methods": ("none",),
+                    "allow_command_service": False,
+                    "allow_sftp_service": True,
+                },
+            ),
+            "logger": logger,
+            "auth_callback": hash<SshAuthDecision> sub (hash<SshAuthContextInfo> ctx) {
+                return decision;
+            },
+            "command_callback": hash<SshCommandResult> sub (hash<SshCommandRequest> req) {
+                return <SshCommandResult>{"accepted": True, "exit_status": 0};
+            },
+            "sftp_factory_callback": *hash<auto> sub (hash<SftpSessionInfo> info) {
+                return {"backend": backend};
+            },
+        });
+    }
+
+    private startClient(int port, string base, Counter client) {
+        on_exit client.dec();
+        system(sprintf("ssh -F /dev/null -o BatchMode=yes -o PreferredAuthentications=none"
+            " -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=15"
+            " -p %d -s nobody@127.0.0.1 sftp <%s.in >%s.out 2>%s.err", port, base, base, base));
+    }
+
+    private static binary field(string value) {
+        return value.size().encodeMsb(4) + binary(value);
+    }
+
+    private static binary packet(int type, binary data) {
+        return (data.size() + 1).encodeMsb(4) + type.encodeMsb(1) + data;
+    }
+
+    #! returns the packets of the server
+    private static list<hash<auto>> getAnswers(binary data) {
+        list<hash<auto>> rv = ();
+        while (data.size()) {
+            int size = get_word_32(data);
+            int type = data[4];
+            # the data after the request ID
+            binary rest = data.substr(9, size - 5);
+            hash<auto!> answer = {"type": type};
+            if (type == Status) {
+                answer.code = get_word_32(rest);
+            } else if (type == Name) {
+                int count = get_word_32(rest);
+                rest = rest.substr(4);
+                answer.names = ();
+                while (count--) {
+                    list<string> names = ();
+                    for (int i = 0; i < 2; ++i) {
+                        int len = get_word_32(rest);
+                        names += rest.substr(4, len).toString("UTF-8");
+                        rest = rest.substr(4 + len);
+                    }
+                    push answer.names, names;
+                    # the attributes: none, or the size, the permissions and the times
+                    rest = rest.substr(get_word_32(rest) ? 24 : 4);
+                }
+            }
+            push rv, answer;
+            data = data.substr(4 + size);
+        }
+        return rv;
+    }
+}
+
+#! A backend with an entry that is a weak reference; its name changes with a REALPATH request
+class WeakNamesBackend inherits NamesBackend {
+    public {
+        bool changed = False;
+    }
+
+    private {
+        hash<auto> entry;
+        *string new_name;
+    }
+
+    constructor(string name, *string new_name) : NamesBackend({}) {
+        entry = {"filename": name};
+        self.new_name = new_name;
+    }
+
+    hash<auto> list(hash<auto> req) {
+        list<auto!> entries = ({"filename": "one"},);
+        entries[1] := entry;
+        return {"path": req.path, "entries": entries};
+    }
+
+    hash<auto> stat(hash<auto> req) {
+        if (new_name) {
+            entry.filename = new_name;
+            changed = True;
+        }
+        return NamesBackend::stat(req);
+    }
+}
+
+#! A backend that answers with the values given
+class NamesBackend {
+    private {
+        hash<auto> values;
+    }
+
+    constructor(hash<auto> values) {
+        self.values = values;
+    }
+
+    hash<auto> stat(hash<auto> req) {
+        return {"path": values.path ?? req.path, "exists": True, "directory": True};
+    }
+
+    hash<auto> list(hash<auto> req) {
+        return {"path": req.path, "entries": values.entries};
+    }
+
+    hash<auto> readlink(hash<auto> req) {
+        return {"path": req.path, "exists": True, "target_path": values.target_path};
+    }
+}

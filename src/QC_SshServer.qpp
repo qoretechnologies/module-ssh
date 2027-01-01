@@ -207,6 +207,12 @@ static int ssh_get_socket_endpoint(socket_t fd, bool peer, std::string& address,
     return address.empty() || port < 0 ? -1 : 0;
 }
 
+// checks a configuration string that a C function gets
+static int ssh_check_config_string(const QoreString& str, const char* key, const char* err, ExceptionSink* xsink) {
+    return ssh_check_string(ssh_get_string(str), err, (std::string("the \"") + key + "\" configuration key").c_str(),
+        xsink);
+}
+
 static void ssh_validate_non_empty_string(const QoreHashNode* h, const char* key, const char* err,
         ExceptionSink* xsink) {
     QoreValue value = h->getKeyValue(key);
@@ -217,7 +223,9 @@ static void ssh_validate_non_empty_string(const QoreHashNode* h, const char* key
     QoreStringValueHelper str(value);
     if (!str->strlen()) {
         xsink->raiseException(err, "the \"%s\" configuration key must be a non-empty string", key);
+        return;
     }
+    ssh_check_config_string(**str, key, err, xsink);
 }
 
 static void ssh_validate_logger(const QoreObject* logger, const char* err, ExceptionSink* xsink) {
@@ -253,28 +261,12 @@ static bool ssh_get_hash_string(const QoreHashNode* h, const char* key, std::str
     if (*xsink) {
         return false;
     }
-    str = sv->c_str();
+    str = ssh_get_string(**sv);
     return true;
 }
 
-static void ssh_log_message(QoreObject* logger, int level, const std::string& msg) {
-    if (!logger) {
-        return;
-    }
-
-    ExceptionSink xsink;
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
-    args->push(level, &xsink);
-    args->push(new QoreStringNode(msg.c_str()), &xsink);
-    if (xsink) {
-        return;
-    }
-
-    ValueHolder rv(logger->evalMethod("logArgs", *args, &xsink), &xsink);
-}
-
-static bool ssh_string_in_list(const QoreListNode* l, const char* value) {
-    if (!l || !value || !*value) {
+static bool ssh_string_in_list(const QoreListNode* l, const std::string& value) {
+    if (!l || value.empty()) {
         return false;
     }
 
@@ -282,7 +274,7 @@ static bool ssh_string_in_list(const QoreListNode* l, const char* value) {
         QoreValue entry = l->retrieveEntry(i);
         if (entry.getType() == NT_STRING) {
             QoreStringValueHelper str(entry);
-            if (!strcmp(str->c_str(), value)) {
+            if (ssh_get_string(**str) == value) {
                 return true;
             }
         }
@@ -327,7 +319,7 @@ static bool ssh_sftp_operation_is_write(const std::string& operation) {
 }
 
 static bool ssh_sftp_normalize_virtual_path(const std::string& raw_path, std::string& normalized_path) {
-    if (raw_path.empty()) {
+    if (raw_path.empty() || raw_path.find('\0') != std::string::npos) {
         return false;
     }
 
@@ -487,7 +479,7 @@ static int ssh_listener_auth_methods_from_list(const QoreListNode* methods, Exce
             return 0;
         }
 
-        std::string m = method_str->c_str();
+        std::string m = ssh_get_string(**method_str);
         if (m == "none") {
             rv |= SSH_AUTH_METHOD_NONE;
         } else if (m == "password") {
@@ -502,7 +494,7 @@ static int ssh_listener_auth_methods_from_list(const QoreListNode* methods, Exce
             rv |= SSH_AUTH_METHOD_GSSAPI_MIC;
         } else {
             xsink->raiseException("SSHLISTENER-CONFIG-ERROR",
-                "unsupported enabled auth method \"%s\"", m.c_str());
+                "unsupported enabled auth method \"%s\"", ssh_log_value(m).c_str());
             return 0;
         }
     }
@@ -616,6 +608,18 @@ static void ssh_validate_listener_config(const QoreHashNode* listener, std::set<
                     "the \"host_keys\" list entry at index %zu must be a non-empty string", i);
                 return;
             }
+            if (ssh_check_config_string(**host_key_str, "host_keys", "SSHLISTENER-CONFIG-ERROR", xsink)) {
+                return;
+            }
+        }
+    }
+
+    for (const char* key : {"banner", "auth_banner", "allowed_ciphers", "allowed_kex", "allowed_macs",
+            "allowed_hostkey_algorithms"}) {
+        const QoreValue value = listener->getKeyValue(key);
+        if (value.getType() == NT_STRING
+                && ssh_check_config_string(**QoreStringValueHelper(value), key, "SSHLISTENER-CONFIG-ERROR", xsink)) {
+            return;
         }
     }
 
@@ -717,6 +721,16 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
                 "the \"sftp_config.root_dir\" configuration key must be a string when present");
             return;
         }
+        // an empty string is a setting that was not filled in, and must not be read as "no limit"
+        if (root_dir.getType() == NT_STRING && QoreStringValueHelper(root_dir)->empty()) {
+            xsink->raiseException("SSHSERVER-CONFIG-ERROR", "the \"sftp_config.root_dir\" configuration key is empty: "
+                "leave it out for a server that does not limit the directories of its SFTP sessions");
+            return;
+        }
+        if (root_dir.getType() == NT_STRING && ssh_check_config_string(**QoreStringValueHelper(root_dir),
+                "sftp_config.root_dir", "SSHSERVER-CONFIG-ERROR", xsink)) {
+            return;
+        }
 
         bool read_only = false;
         if (!ssh_get_optional_bool(sftp_config, "read_only", false, read_only, "SSHSERVER-CONFIG-ERROR", xsink)) {
@@ -754,6 +768,10 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
                     xsink->raiseException("SSHSERVER-CONFIG-ERROR",
                         "the \"sftp_config.atomic_publish_policy.temporary_suffix\" configuration key must be a "
                         "non-empty string when present");
+                    return;
+                }
+                if (ssh_check_config_string(**temporary_suffix_str,
+                        "sftp_config.atomic_publish_policy.temporary_suffix", "SSHSERVER-CONFIG-ERROR", xsink)) {
                     return;
                 }
             }
@@ -1470,8 +1488,9 @@ public:
                 kind, index, key);
             return false;
         }
-        value = str->c_str();
-        return true;
+        value = ssh_get_string(**str);
+        return !ssh_check_string(value, "SSH-HOSTKEY-INVALID-RESPONSE",
+            (std::string("the ") + key + " string of server host-key provider material").c_str(), xsink);
     }
 
     bool getOptionalMaterialPassphrase(const QoreHashNode* material, size_t index, std::string& passphrase,
@@ -1486,8 +1505,9 @@ public:
             return false;
         }
         QoreStringValueHelper str(v);
-        passphrase = str->c_str();
-        return true;
+        passphrase = ssh_get_string(**str);
+        return !ssh_check_string(passphrase, "SSH-HOSTKEY-INVALID-RESPONSE",
+            "the passphrase of server host-key provider material", xsink);
     }
 
     int importHostKeyFile(SshListenerState& listener, const std::string& host_key_path, const char* passphrase,
@@ -2322,6 +2342,21 @@ public:
         return *xsink ? nullptr : typed_result.release();
     }
 
+    // returns the limits of the server for SFTP sessions; the constructor has checked the types
+    SshSftpLimits getSftpLimits() const {
+        SshSftpLimits rv;
+        const QoreHashNode* sftp_config = config ? config->getKeyValue("sftp_config").get<QoreHashNode>() : nullptr;
+        if (sftp_config) {
+            const QoreValue root_dir = sftp_config->getKeyValue("root_dir");
+            if (root_dir.getType() == NT_STRING) {
+                QoreStringValueHelper str(root_dir);
+                rv.root_dir = str->c_str();
+            }
+            rv.read_only = sftp_config->getKeyValue("read_only").getAsBool();
+        }
+        return rv;
+    }
+
     QoreHashNode* callSftpFactoryCallback(const QoreHashNode* sftp_session_info, ExceptionSink* xsink) const {
         assert(sftp_session_info);
         const ResolvedCallReferenceNode* sftp_factory_callback
@@ -2434,8 +2469,12 @@ public:
             return nullptr;
         }
 
-        std::string operation = operation_node->c_str();
-        std::string path = path_node->c_str();
+        // a name that is not known is no write operation, so one with a zero byte is refused
+        std::string operation = ssh_get_string(**operation_node);
+        if (ssh_check_string(operation, "SSHSERVER-SFTP-ERROR", "the \"operation\" of a transfer request", xsink)) {
+            return nullptr;
+        }
+        std::string path = ssh_get_string(**path_node);
         bool write_operation = ssh_sftp_operation_is_write(operation);
         bool read_only = session_info->getKeyValue("read_only").getAsBool();
         if (*xsink) {
@@ -2467,7 +2506,7 @@ public:
         if (target_path_value.getType() == NT_STRING) {
             QoreStringValueHelper target_path_node(target_path_value);
             if (target_path_node->strlen()
-                    && !ssh_sftp_normalize_virtual_path(target_path_node->c_str(), normalized_target_path)) {
+                    && !ssh_sftp_normalize_virtual_path(ssh_get_string(**target_path_node), normalized_target_path)) {
                 ReferenceHolder<QoreHashNode> denied(new QoreHashNode(hashdeclSftpTransferDecision, xsink), xsink);
                 ReferenceHolder<QoreHashNode> transfer_info(new QoreHashNode(hashdeclSftpTransferInfo, xsink), xsink);
                 transfer_info->setKeyValue("operation", transfer_request->getKeyValue("operation").refSelf(), xsink);
@@ -2532,7 +2571,7 @@ public:
             QoreStringValueHelper temporary_path_node(temporary_path_value);
             has_temporary_path = temporary_path_node->strlen();
             if (has_temporary_path) {
-                if (!ssh_sftp_normalize_virtual_path(temporary_path_node->c_str(), normalized_temporary_path)) {
+                if (!ssh_sftp_normalize_virtual_path(ssh_get_string(**temporary_path_node), normalized_temporary_path)) {
                     ReferenceHolder<QoreHashNode> denied(new QoreHashNode(hashdeclSftpTransferDecision, xsink), xsink);
                     ReferenceHolder<QoreHashNode> transfer_info(new QoreHashNode(hashdeclSftpTransferInfo, xsink), xsink);
                     transfer_info->setKeyValue("operation", transfer_request->getKeyValue("operation").refSelf(), xsink);
@@ -2559,7 +2598,10 @@ public:
         QoreValue root_dir_value = session_info->getKeyValue("root_dir");
         if (root_dir_value.getType() == NT_STRING) {
             QoreStringValueHelper root_dir_node(root_dir_value);
-            root_dir = root_dir_node->c_str();
+            root_dir = ssh_get_string(**root_dir_node);
+            if (ssh_check_string(root_dir, "SSHSERVER-SFTP-ERROR", "the \"root_dir\" of the session", xsink)) {
+                return nullptr;
+            }
         }
 
         ReferenceHolder<QoreHashNode> transfer_info(new QoreHashNode(hashdeclSftpTransferInfo, xsink), xsink);
@@ -2679,7 +2721,7 @@ public:
             QoreValue request_type = metadata->getKeyValue("request_type");
             if (request_type.getType() == NT_STRING) {
                 QoreStringValueHelper str(request_type);
-                request_type_str = str->c_str();
+                request_type_str = ssh_get_string(**str);
             }
         }
         std::string listener_name_str;
@@ -2693,7 +2735,7 @@ public:
         QoreValue policy_mode = policy->getKeyValue("mode");
         if (policy_mode.getType() == NT_STRING) {
             QoreStringValueHelper str(policy_mode);
-            policy_mode_str = str->c_str();
+            policy_mode_str = ssh_get_string(**str);
         }
 
         if (request_type_str == "exec") {
@@ -2721,11 +2763,15 @@ public:
             QoreValue subsystem_value = metadata->getKeyValue("subsystem");
             if (subsystem_value.getType() == NT_STRING) {
                 QoreStringValueHelper str(subsystem_value);
-                subsystem = str->c_str();
+                subsystem = ssh_get_string(**str);
             }
         }
         if (subsystem.empty()) {
             return makeDeniedCommandResult("the subsystem request is missing a subsystem name", xsink);
+        }
+        // such a name is not the one of a service with a check of its own, as "sftp" below
+        if (subsystem.find('\0') != std::string::npos) {
+            return makeDeniedCommandResult("the requested subsystem is not allowed", xsink);
         }
 
         if (listener) {
@@ -2752,7 +2798,7 @@ public:
         if (*xsink) {
             return nullptr;
         }
-        if (!allow_all_subsystems && !ssh_string_in_list(allowed_subsystems, subsystem.c_str())) {
+        if (!allow_all_subsystems && !ssh_string_in_list(allowed_subsystems, subsystem)) {
             return makeDeniedCommandResult("the requested subsystem is not allowed", xsink);
         }
 
@@ -2983,6 +3029,40 @@ SshServer::destructor() {
     priv->deref();
 }
 
+//! Returns a value that a client sent in the form for a log message
+/** The module writes every name, path, command and handle from a client in this form in its log messages.  A value
+    cannot start a new line or look like another field of the message, and printable characters of every language stay
+    readable:
+    - control characters, line separators, characters that change the direction of the text and characters that are not
+      visible, such as a zero width space, are escaped (\c "\n", \c "\x1b", \c "\u202e", \c "\u200b"), as are bytes that are
+      not valid UTF-8, and a backslash or quote gets a backslash
+    - a value that is empty or has a space, a quote or \c "=" is put in quotes
+    - a longer value is cut, and its size in bytes follows
+
+    @par Example:
+    @code{.py}
+logger.warn("%s", sprintf("rejected user %s", SshServer::formatLogValue(ctx.username)));
+    @endcode
+
+    @param value the value
+    @param max_bytes the longest part of the value that is returned, in bytes of UTF-8 before the escapes; a
+    negative number is taken as 0
+
+    @return the value for a log message
+ */
+static string SshServer::formatLogValue(string value, int max_bytes = 256) [flags=CONSTANT] {
+    // bytes that cannot be converted are escaped
+    ExceptionSink conversion;
+    TempEncodingHelper str(value, QCS_UTF8, &conversion);
+    const QoreString* s = value;
+    if (conversion) {
+        conversion.clear();
+    } else {
+        s = *str;
+    }
+    return new QoreStringNode(ssh_log_value(*s, max_bytes > 0 ? static_cast<size_t>(max_bytes) : 0), QCS_UTF8);
+}
+
 //! Starts the SSH server
 /** Starts configured listeners using libssh and marks the server as running.
 
@@ -3086,7 +3166,8 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     ReferenceHolder<QoreObject> logger(priv->getLogger(), xsink);
     // the logger is borrowed: the session takes its own reference
     QoreObject* obj = ssh_new_session_object(getProgram(), info, nullptr, *logger, session,
-        active_session_counter, enabled_auth_methods_mask, keepalive_interval, idle_timeout, xsink);
+        active_session_counter, enabled_auth_methods_mask, keepalive_interval, idle_timeout, priv->getSftpLimits(),
+        xsink);
     if (*xsink && active_session_counter) {
         active_session_counter->fetch_sub(1);
     }
@@ -3109,6 +3190,9 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     authentication request; 0 means wait indefinitely
     @return the typed authentication decision applied to the session or
     <tt>NOTHING</tt> on timeout
+
+    @throw SSH-SFTP-LIMIT-ERROR the decision asks for more than the server allows for SFTP sessions (see
+    @ref sshsftplimits); the client has got a rejection
  */
 *hash<SshAuthDecision> SshServer::authenticateSession(SshSession session, int timeout_ms = 0) [flags=NAMED_ARGS] {
     // Send auth banner if configured for the session's listener
@@ -3128,7 +3212,7 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
                     QoreValue session_id_value = session_info->getKeyValue("session_id");
                     if (session_id_value.getType() == NT_STRING) {
                         QoreStringValueHelper str(session_id_value);
-                        session_id = str->c_str();
+                        session_id = ssh_log_value(**str, SSH_LOG_NAME_BYTES);
                     }
                     priv->logDetail("session "
                         + session_id
@@ -3170,13 +3254,26 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
             QoreStringValueHelper session_id(auth_info->getKeyValue("session_id"));
             std::ostringstream msg;
             msg << "SshServer authenticateSession session_id="
-                << session_id->c_str()
+                << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
                 << " accepted public-key probe";
             priv->logInfo(msg.str());
             continue;
         }
 
         bool partial = decision->getKeyValue("partial").getAsBool();
+
+        // the client gets its answer after the check; a login that is refused gets a rejection
+        if (ssh_session_check_sftp_limits(session, *auth_info, *decision, xsink)) {
+            ExceptionSink reply;
+            ReferenceHolder<QoreHashNode> denied(new QoreHashNode(hashdeclSshAuthDecision, &reply), &reply);
+            denied->setKeyValue("accepted", false, &reply);
+            if (!reply) {
+                ssh_auth_context_apply_decision(auth, *denied, &reply);
+            }
+            // the refusal is the error of the call
+            reply.clear();
+            return QoreValue();
+        }
 
         if (ssh_auth_context_apply_decision(auth, *decision, xsink)) {
             return QoreValue();
@@ -3190,7 +3287,7 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
             QoreStringValueHelper session_id(auth_info->getKeyValue("session_id"));
             std::ostringstream msg;
             msg << "SshServer authenticateSession session_id="
-                << session_id->c_str()
+                << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
                 << " partial auth success, continuing";
             priv->logInfo(msg.str());
             continue;
@@ -3202,7 +3299,7 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
         QoreStringValueHelper session_id(auth_info->getKeyValue("session_id"));
         std::ostringstream msg;
         msg << "SshServer authenticateSession session_id="
-            << session_id->c_str()
+            << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
             << " accepted=" << (accepted ? "true" : "false");
         priv->logInfo(msg.str());
         return decision.release();
@@ -3250,8 +3347,8 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     QoreStringValueHelper command_name(request->getKeyValue("command"));
     std::ostringstream msg;
     msg << "SshServer dispatchCommandSession session_id="
-        << session_id->c_str()
-        << " command=" << command_name->c_str()
+        << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
+        << " command=" << ssh_log_value(**command_name)
         << " accepted=" << (result->getKeyValue("accepted").getAsBool() ? "true" : "false");
     priv->logInfo(msg.str());
     return result.release();
@@ -3268,6 +3365,9 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     0 means no timeout
     @return the live <tt>SftpSession</tt> object or <tt>NOTHING</tt> on
     timeout
+
+    @throw SSH-SFTP-LIMIT-ERROR the login decision or the result of the factory callback asks for more than the server
+    allows for SFTP sessions (see @ref sshsftplimits); the SFTP session is closed
  */
 *SftpSession SshServer::dispatchSftpSession(SshSession session, int timeout_ms = 0) [flags=NAMED_ARGS] {
     QoreObject* sftp = ssh_session_wait_sftp_session(session, getProgram(), timeout_ms, xsink);
@@ -3299,8 +3399,8 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
         updated_info->getKeyValue("session_info").get<QoreHashNode>()->getKeyValue("session_id"));
     QoreStringValueHelper principal(updated_info->getKeyValue("principal"));
     msg << "SshServer dispatchSftpSession session_id="
-        << session_id->c_str()
-        << " principal=" << principal->c_str();
+        << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
+        << " principal=" << ssh_log_value(**principal, SSH_LOG_NAME_BYTES);
     priv->logInfo(msg.str());
     return sftp_holder.release();
 }
@@ -3314,6 +3414,8 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     @param sftp the live authenticated SFTP session
     @param request the typed transfer request to evaluate
     @return the final typed <tt>SftpTransferDecision</tt>
+
+    @throw SSHSERVER-SFTP-ERROR the request has no operation or path, or the operation has a zero byte
  */
 hash<SftpTransferDecision> SshServer::evaluateSftpTransferRequest(SftpSession sftp,
         hash<SftpTransferRequest> request) [flags=NAMED_ARGS] {
@@ -3357,7 +3459,7 @@ hash<SftpTransferDecision> SshServer::evaluateSftpTransferRequest(SftpSession sf
     std::ostringstream msg;
     QoreStringValueHelper path(request->getKeyValue("path"));
     msg << "SshServer evaluateSftpTransferRequest path="
-        << path->c_str()
+        << ssh_log_value(**path)
         << " allowed=" << (allowed ? "true" : "false");
     priv->logInfo(msg.str());
     return final_decision.release();

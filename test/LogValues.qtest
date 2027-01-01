@@ -1,0 +1,297 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 - 2027 Qore Technologies, s.r.o.
+
+%requires qore >= 3.0
+%prepend-module-path "${SCRIPT_DIR}/../qlib"
+%append-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires Logger
+%requires ssh
+%requires SftpServerDataProvider
+%requires SshServerAuthProvider
+%requires SshServerCommandProvider
+%requires TestLoggerInterface
+
+%exec-class LogValuesTest
+
+#! Values from the client in log messages
+class LogValuesTest inherits QUnit::Test {
+    private {
+        #! a name that would start a line of its own, and its form in a message
+        const Forged = "user\nINFO ssh auth accepted username=root %s %n";
+        const Escaped = "\"user\\nINFO ssh auth accepted username=root %s %n\"";
+    }
+
+    constructor() : Test("LogValuesTest", "1.0", \ARGV) {
+        addTestCase("the form of a value", \testForm());
+        addTestCase("the longest value", \testLimit());
+        addTestCase("login names", \testLogin());
+        addTestCase("command names", \testCommand());
+        addTestCase("messages of the server", \testServer());
+        addTestCase("messages of an SFTP session", \testSession());
+        addTestCase("messages of a virtual filesystem", \testFilesystem());
+        addTestCase("error codes with a line feed", \testErrorCodes());
+        set_return_value(main());
+    }
+
+    testForm() {
+        foreach hash<auto> i in ((
+            # as they are
+            {"value": "alice", "log": "alice"},
+            {"value": "/in/file-1.txt", "log": "/in/file-1.txt"},
+            {"value": "100%", "log": "100%"},
+            {"value": "Jiří", "log": "Jiří"},
+            {"value": "山田太郎", "log": "山田太郎"},
+            {"value": "مريم", "log": "مريم"},
+            {"value": "😀", "log": "😀"},
+            # in quotes
+            {"value": "", "log": "\"\""},
+            {"value": "a b", "log": "\"a b\""},
+            {"value": "a=b", "log": "\"a=b\""},
+            {"value": "a\"b", "log": "\"a\\\"b\""},
+            # escaped
+            {"value": "a\\nb", "log": "a\\\\nb"},
+            {"value": "a\nb\r\tc", "log": "a\\nb\\r\\tc"},
+            {"value": "a" + chr(27) + "[2Jb" + chr(127), "log": "a\\x1b[2Jb\\x7f"},
+            {"value": getText(<c285>), "log": "a\\u0085b"},
+            {"value": getText(<e280a8>), "log": "a\\u2028b"},
+            {"value": getText(<e280ae>), "log": "a\\u202eb"},
+            # not visible
+            {"value": getText(<c2ad>), "log": "a\\u00adb"},
+            {"value": getText(<cd8f>), "log": "a\\u034fb"},
+            {"value": getText(<e1859f>), "log": "a\\u115fb"},
+            {"value": getText(<e2808b>), "log": "a\\u200bb"},
+            {"value": getText(<e2808c>), "log": "a\\u200cb"},
+            {"value": getText(<e2808d>), "log": "a\\u200db"},
+            {"value": getText(<e2808e>), "log": "a\\u200eb"},
+            {"value": getText(<e2808f>), "log": "a\\u200fb"},
+            {"value": getText(<e281a0>), "log": "a\\u2060b"},
+            {"value": getText(<e281a4>), "log": "a\\u2064b"},
+            {"value": getText(<e281a9>), "log": "a\\u2069b"},
+            {"value": getText(<e385a4>), "log": "a\\u3164b"},
+            {"value": getText(<efb88f>), "log": "a\\ufe0fb"},
+            {"value": getText(<efbbbf>), "log": "a\\ufeffb"},
+            {"value": getText(<f3a08081>), "log": "a\\U000e0001b"},
+            # the characters beside them
+            {"value": getText(<c2ae>), "log": "a®b"},
+            {"value": getText(<e28090>), "log": "a‐b"},
+            {"value": getText(<e281b0>), "log": "a⁰b"},
+            {"value": getText(<efb890>), "log": "a︐b"},
+            # not valid UTF-8: a byte that starts no character, a character that is cut, an overlong form, a surrogate
+            {"value": getText(<ff>), "log": "a\\xffb"},
+            {"value": getText(<e280>), "log": "a\\xe2\\x80b"},
+            {"value": getText(<c08a>), "log": "a\\xc0\\x8ab"},
+            {"value": getText(<eda080>), "log": "a\\xed\\xa0\\x80b"},
+        )) {
+            assertEq(i.log, Qore::Ssh::SshServer::formatLogValue(i.value), i.log);
+        }
+        # a value in another encoding
+        assertEq("Jiří", Qore::Ssh::SshServer::formatLogValue(convert_encoding("Jiří", "ISO-8859-2")));
+    }
+
+    testLimit() {
+        string exact = strmul("a", 256);
+        assertEq(exact, Qore::Ssh::SshServer::formatLogValue(exact));
+        assertEq(exact + "...(257 bytes)", Qore::Ssh::SshServer::formatLogValue(exact + "a"));
+        assertEq("\"a b\"...(5 bytes)", Qore::Ssh::SshServer::formatLogValue("a b c", 3));
+        # a character is not cut
+        assertEq("a...(4 bytes)", Qore::Ssh::SshServer::formatLogValue("a山", 3));
+        assertEq("a山", Qore::Ssh::SshServer::formatLogValue("a山", 4));
+        assertEq("...(1 bytes)", Qore::Ssh::SshServer::formatLogValue("a", 0));
+        assertEq("...(1 bytes)", Qore::Ssh::SshServer::formatLogValue("a", -1));
+        # a value does not end at a zero byte
+        assertEq("a\\x00b", Qore::Ssh::SshServer::formatLogValue("a\0b"));
+        assertEq("a\\x00...(3 bytes)", Qore::Ssh::SshServer::formatLogValue("a\0b", 2));
+    }
+
+    testLogin() {
+        RecordingLoggerInterface logger();
+        SshServerAuthProvider::VirtualSshAuthProvider provider(<SshServerAuthProvider::VirtualSshAuthProviderOptions>{
+            "password": <SshServerAuthProvider::VirtualSshPasswordAuthOptions>{
+                "validator": hash<Qore::Ssh::SshAuthDecision> sub (hash<Qore::Ssh::SshAuthContextInfo> ctx) {
+                    if (ctx.password == "error") {
+                        throw "VALIDATOR-ERROR", sprintf("no entry for %s", ctx.username);
+                    }
+                    return <Qore::Ssh::SshAuthDecision>{"accepted": ctx.password == "good"};
+                },
+            },
+            "logger": logger,
+        });
+        # each login has a message before the check and one with the result
+        int n = 0;
+        foreach string password in (("good", "bad", "error")) {
+            provider.authenticate(getAuthContext(Forged, password));
+            checkMessages(logger, "username=" + Escaped, n += 2);
+        }
+        provider.authenticate(getAuthContext(strmul("a", 300), "bad"));
+        checkMessages(logger, "username=" + strmul("a", 256) + "...(300 bytes)", 2);
+        provider.authenticate(getAuthContext("山田太郎", "good"));
+        checkMessages(logger, "username=山田太郎 principal=山田太郎 ", 1);
+    }
+
+    testCommand() {
+        RecordingLoggerInterface logger();
+        SshServerCommandProvider::VirtualSshCommandService service();
+        service.setLogger(logger);
+        service.handle(<Qore::Ssh::SshCommandRequest>{
+            "session_id": "s-1",
+            "server_name": "srv",
+            "listener_name": "main",
+            "principal": "user",
+            "command": Forged,
+        });
+        checkMessages(logger, "rejected: " + Escaped, 1);
+    }
+
+    testServer() {
+        RecordingLoggerInterface logger();
+        Qore::Ssh::SshServer server(<Qore::Ssh::SshServerConfig>{
+            "name": "log-values",
+            "listeners": (
+                <Qore::Ssh::SshListenerConfig>{
+                    "name": "main",
+                    "bind_address": "127.0.0.1",
+                    "port": 0,
+                    "host_keys": (get_script_dir() + "/data/ssh_host_ed25519_key",),
+                },
+            ),
+            "logger": logger,
+        });
+        hash<Qore::Ssh::SftpSessionInfo> info = getSftpInfo();
+        Qore::Ssh::SftpSession sftp(info);
+        server.evaluateSftpTransferRequest(sftp, <Qore::Ssh::SftpTransferRequest>{
+            "session_info": info,
+            "operation": "upload",
+            "path": "/in/a b %s",
+            "size": 1,
+        });
+        checkMessages(logger, "evaluateSftpTransferRequest path=\"/in/a b %s\" allowed=", 1);
+
+        # a value has all of its bytes
+        hash<Qore::Ssh::SftpTransferDecision> decision = server.evaluateSftpTransferRequest(sftp,
+            <Qore::Ssh::SftpTransferRequest>{
+                "session_info": info,
+                "operation": "upload",
+                "path": "/in/a\0b",
+                "size": 1,
+            });
+        assertFalse(decision.allowed);
+        checkMessages(logger, "evaluateSftpTransferRequest path=/in/a\\x00b allowed=false", 1);
+    }
+
+    testSession() {
+        RecordingLoggerInterface logger();
+        Qore::Ssh::SftpSession sftp(getSftpInfo());
+        sftp.setLogger(logger);
+        sftp.setBackend(new LogValuesBackend());
+        sftp.submit(<Qore::Ssh::SftpSubmissionRequest>{"path": "/in/a b %s", "data": <00>});
+        checkMessages(logger, "submit path=\"/in/a b %s\"", 1);
+    }
+
+    testFilesystem() {
+        RecordingLoggerInterface logger();
+        SftpServerDataProvider::VirtualSftpFilesystem vfs();
+        vfs.setLogger(logger);
+        vfs.addTextFile("/a b.txt", "text");
+        checkMessages(logger, "virtual file added: \"/a b.txt\" (4 bytes)", 1);
+        vfs.rename(<Qore::Ssh::SftpRenameRequest>{"path": "/a b.txt", "target_path": "/c=d %s.txt"});
+        checkMessages(logger, "virtual file renamed: \"/a b.txt\" -> \"/c=d %s.txt\"", 1);
+    }
+
+    testErrorCodes() {
+        RecordingLoggerInterface logger();
+        SshServerAuthProvider::VirtualSshAuthProvider provider(<SshServerAuthProvider::VirtualSshAuthProviderOptions>{
+            "password": <SshServerAuthProvider::VirtualSshPasswordAuthOptions>{
+                "validator": hash<Qore::Ssh::SshAuthDecision> sub (hash<Qore::Ssh::SshAuthContextInfo> ctx) {
+                    throw Forged, Forged;
+                },
+            },
+            "logger": logger,
+        });
+        assertFalse(provider.authenticate(getAuthContext("alice", "good")).accepted);
+        checkMessages(logger, sprintf("username=alice: %s: %s (rejecting", Escaped, Escaped), 1);
+
+        logger = new RecordingLoggerInterface();
+        SftpServerDataProvider::VirtualSftpExchange exchange(<SftpServerDataProvider::VirtualSftpExchangeOptions>{
+            "logger": logger,
+            "claim_dir": "/claim",
+        });
+        exchange.registerInboundEventListener(sub (hash<SftpServerDataProvider::VirtualSftpInboundEventInfo> event) {
+            throw Forged, Forged;
+        });
+        exchange.registerOutboundEventListener(sub (hash<SftpServerDataProvider::VirtualSftpOutboundEventInfo> event) {
+            throw Forged, Forged;
+        });
+        exchange.submit(<Qore::Ssh::SftpSubmissionRequest>{
+            "path": "/inbound/in.txt",
+            "data": <00>,
+            "session_info": getSftpInfo(),
+        });
+        checkMessages(logger, sprintf("virtual inbound event listener failed for /inbound/in.txt: %s: %s", Escaped,
+            Escaped), 1);
+        exchange.addOutboundText("out.txt", "text");
+        exchange.claimOutbound("out.txt", "claimed.txt", {"op": "claim"});
+        checkMessages(logger, "virtual outbound event listener failed for ", 1);
+        checkMessages(logger, sprintf(": %s: %s", Escaped, Escaped), 2);
+    }
+
+    #! checks that messages have a text, and that no message has a line of its own
+    private checkMessages(RecordingLoggerInterface logger, string text, int count) {
+        assertEq(count, (map $1, logger.events, $1.message.find(text) >= 0).size(), text);
+        assertEq((), (map $1.message, logger.events, $1.message =~ /[\r\n]/) ?? (), "one line for each message");
+    }
+
+    #! returns the given bytes between two letters, as the client can send them
+    private static string getText(binary bytes) {
+        return (<61> + bytes + <62>).toString("UTF-8");
+    }
+
+    private static hash<Qore::Ssh::SshAuthContextInfo> getAuthContext(string username, string password) {
+        return <Qore::Ssh::SshAuthContextInfo>{
+            "session_id": "s-1",
+            "server_name": "srv",
+            "listener_name": "main",
+            "remote_address": "127.0.0.1",
+            "remote_port": 22,
+            "username": username,
+            "auth_method": "password",
+            "password": password,
+        };
+    }
+
+    private static hash<Qore::Ssh::SftpSessionInfo> getSftpInfo() {
+        date ts = now();
+        return <Qore::Ssh::SftpSessionInfo>{
+            "session_info": <Qore::Ssh::SshSessionInfo>{
+                "session_id": "s-1",
+                "server_name": "srv",
+                "listener_name": "main",
+                "remote_address": "127.0.0.1",
+                "remote_port": 22,
+                "local_address": "127.0.0.1",
+                "local_port": 2222,
+                "authenticated": True,
+                "started": ts,
+                "last_activity": ts,
+            },
+            "principal": "user",
+            "read_only": False,
+        };
+    }
+}
+
+class LogValuesBackend {
+    hash<auto> stat(hash<auto> req) {
+        return {"path": req.path, "exists": False};
+    }
+
+    hash<auto> list(hash<auto> req) {
+        return {"path": req.path, "entries": ()};
+    }
+
+    hash<auto> submit(hash<auto> req) {
+        return {"path": req.path, "completed": True};
+    }
+}

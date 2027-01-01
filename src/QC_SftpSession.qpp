@@ -23,6 +23,7 @@
 
 #include "ssh-module.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <climits>
@@ -90,23 +91,9 @@ static void ssh_sftp_validate_backend(const QoreObject* backend, const char* err
     }
 }
 
-static void ssh_sftp_log_message(QoreObject* logger, int level, const std::string& msg) {
-    if (!logger) {
-        return;
-    }
-
-    ExceptionSink xsink;
-    const QoreMethod* m = logger->getClass()->findMethod("logArgs");
-    if (!m) {
-        return;
-    }
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
-    args->push(level, &xsink);
-    args->push(new QoreStringNode(msg.c_str()), &xsink);
-    if (xsink) {
-        return;
-    }
-    ValueHolder rv(logger->evalMethod(*m, *args, &xsink), &xsink);
+// checks the path of a local file, which must not have a zero byte
+static int ssh_sftp_check_local_path(const std::string& path, const char* what, ExceptionSink* xsink) {
+    return ssh_check_string(path, "SFTPSESSION-FILESYSTEM-ERROR", what, xsink);
 }
 
 static int ssh_sftp_check_fs_access(const std::string& path, int mode, ExceptionSink* xsink) {
@@ -180,14 +167,345 @@ static int ssh_sftp_ensure_parent_dirs(const std::string& path, ExceptionSink* x
     return 0;
 }
 
-static int ssh_sftp_copy_file(const std::string& source_path, const std::string& target_path, ExceptionSink* xsink,
-        bool exclusive = false) {
-    if (ssh_sftp_check_fs_access(source_path, QSEC_READ, xsink)
-            || ssh_sftp_check_fs_access(target_path, QSEC_WRITE, xsink)) {
+// a directory is opened to find names in it, which needs the right to search it, not to read it; a system with neither
+// flag needs both rights for every directory above and below the root directory of a session
+#if defined(O_PATH)
+#define SSH_OPEN_DIRECTORY (O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#elif defined(O_SEARCH)
+#define SSH_OPEN_DIRECTORY (O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#else
+#define SSH_OPEN_DIRECTORY (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#endif
+
+//! A local file of a transfer
+/** A file below the root directory of the session is used through the directory that holds it: the path of the root
+    directory is resolved once, and each directory of this path and below it is opened in the one before it without
+    following a link, so that a link that appears later is not followed, above the root directory or below it.  Any
+    other file is used by its path.
+*/
+class SshLocalFile {
+public:
+    //! the path as given, for messages
+    const std::string path;
+
+    explicit SshLocalFile(const std::string& path) : path(path), policy_path(path), name(path) {
+    }
+
+    ~SshLocalFile() {
+        if (dir_fd >= 0) {
+            ::close(dir_fd);
+        }
+    }
+
+    SshLocalFile(const SshLocalFile&) = delete;
+    SshLocalFile& operator=(const SshLocalFile&) = delete;
+
+    //! finds the file below the root directory of the session; nothing below the root directory is opened
+    /** @param root the root directory of the session; empty: the file is used by its path
+        @param root_is_real the server has checked the root directory, which had no links: one that has a link now is
+        refused
+        @param what the function for messages
+        @param create create the root directory if it does not exist
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    int setRoot(const std::string& root, bool root_is_real, const char* what, bool create, ExceptionSink* xsink) {
+        function = what;
+        if (root.empty()) {
+            return 0;
+        }
+        // both are compared as absolute paths; messages have the path as given
+        std::string base = root;
+        std::string file = path;
+        if (makeAbsolute(base, xsink) || makeAbsolute(file, xsink)) {
+            return -1;
+        }
+        while (base.size() > 1 && base.back() == '/') {
+            base.pop_back();
+        }
+        std::string rest;
+        bool found = file[0] == base[0] && ssh_path_is_within(base, file);
+        if (found) {
+            rest = file.substr(base.size());
+        }
+
+        struct stat root_stat;
+        if (::stat(base.c_str(), &root_stat)) {
+            const int err = errno;
+            if (!found) {
+                // no file is below a directory that does not exist
+                if (err == ENOENT || err == ENOTDIR) {
+                    return 0;
+                }
+                return raiseErrno(err, "cannot use the root directory of the session", xsink);
+            }
+            // a directory that the server has checked existed then: it is not made again
+            if (err != ENOENT || !create || root_is_real) {
+                return raiseErrno(err, "cannot use the root directory of the session", xsink);
+            }
+            if (ssh_sftp_ensure_parent_dirs(base + "/file", xsink)) {
+                return -1;
+            }
+        } else if (!found) {
+            // the same directory can have another path, for example through a link above it
+            size_t end = 0;
+            while (!found && end < file.size()) {
+                end = file.find('/', end + 1);
+                if (end == std::string::npos) {
+                    end = file.size();
+                }
+                struct stat st;
+                if (!::stat(file.substr(0, end).c_str(), &st) && st.st_dev == root_stat.st_dev
+                        && st.st_ino == root_stat.st_ino) {
+                    found = true;
+                    rest = file.substr(end);
+                }
+            }
+            if (!found) {
+                // a file that the program of the server names outside the root directory
+                return 0;
+            }
+        }
+
+        // the root directory is resolved once
+        char buf[PATH_MAX];
+        if (!::realpath(base.c_str(), buf)) {
+            return raiseErrno(errno, "cannot use the root directory of the session", xsink);
+        }
+        real_root = buf;
+        if (root_is_real && real_root != base) {
+            return raiseOutside(xsink);
+        }
+        size_t pos = 0;
+        while (pos < rest.size()) {
+            size_t end = rest.find('/', pos);
+            if (end == std::string::npos) {
+                end = rest.size();
+            }
+            const std::string part = rest.substr(pos, end - pos);
+            pos = end + 1;
+            if (part.empty() || part == ".") {
+                continue;
+            }
+            if (part == "..") {
+                return raiseOutside(xsink);
+            }
+            parts.push_back(part);
+        }
+        // a path that ends with "/" or "/." names a directory
+        const std::string last = rest.substr(rest.rfind('/') + 1);
+        if (parts.empty() || last.empty() || last == ".") {
+            xsink->raiseException("SFTPSESSION-FILESYSTEM-ERROR", "%s: the path does not name a file below the root "
+                "directory of the session", function);
+            return -1;
+        }
+        below_root = true;
+        policy_path = real_root == "/" ? std::string() : real_root;
+        for (const auto& i : parts) {
+            policy_path += '/' + i;
+        }
+        name = parts.back();
+        return 0;
+    }
+
+    //! opens the directory of a file below the root directory, or prepares the directories of another path
+    /** @return 0 for OK, -1 if an exception was raised
+    */
+    int open(bool create_parents, ExceptionSink* xsink) {
+        if (!below_root) {
+            return create_parents ? ssh_sftp_ensure_parent_dirs(path, xsink) : 0;
+        }
+        assert(dir_fd == AT_FDCWD);
+        if (create_parents
+                && ssh_sftp_check_fs_access(policy_path.substr(0, std::max<size_t>(policy_path.rfind('/'), 1)),
+                    QSEC_WRITE, xsink)) {
+            return -1;
+        }
+        // the resolved path of the root directory: an absolute path without links, "." and ".."
+        int err = enter("/");
+        for (size_t pos = 1; !err && pos < real_root.size();) {
+            const size_t end = std::min(real_root.find('/', pos), real_root.size());
+            err = enter(real_root.substr(pos, end - pos));
+            pos = end + 1;
+        }
+        if (err) {
+            return raiseErrno(err, "cannot open the root directory of the session", xsink);
+        }
+        std::string current = real_root == "/" ? std::string() : real_root;
+        for (size_t i = 0; i + 1 < parts.size(); ++i) {
+            const std::string& part = parts[i];
+            current += '/' + part;
+            err = enter(part);
+            if (err == ENOENT && create_parents) {
+                if (ssh_sftp_check_fs_access(current, QSEC_CREATE, xsink)) {
+                    return -1;
+                }
+                if (::mkdirat(dir_fd, part.c_str(), 0700) && errno != EEXIST) {
+                    return raiseErrno(errno, "cannot create a parent directory", xsink);
+                }
+                err = enter(part);
+            }
+            if (err) {
+                return isLink(part.c_str()) ? raiseOutside(xsink)
+                    : raiseErrno(err, "cannot open a parent directory", xsink);
+            }
+        }
+        return 0;
+    }
+
+    //! uses a private directory that has been made for this file, in the directory of the file
+    /** the file becomes \a file_name in the directory \a name
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    int enterDirectory(const char* file_name, ExceptionSink* xsink) {
+        policy_path += '/';
+        policy_path += file_name;
+        if (!below_root) {
+            name += '/';
+            name += file_name;
+            return 0;
+        }
+        if (const int err = enter(name)) {
+            return raiseErrno(err, "cannot open the temporary directory", xsink);
+        }
+        name = file_name;
+        return 0;
+    }
+
+    //! opens the same directory for another file in it
+    int openSibling(SshLocalFile& file, ExceptionSink* xsink) const {
+        if (below_root != file.below_root) {
+            // the root directory was replaced while the files were looked up
+            return raiseOutside(xsink);
+        }
+        if (!below_root) {
+            return 0;
+        }
+        assert(file.dir_fd == AT_FDCWD);
+        const int fd = openDirectory(".");
+        if (fd < 0) {
+            return raiseErrno(errno, "cannot open the directory of the file", xsink);
+        }
+        file.dir_fd = fd;
+        return 0;
+    }
+
+    //! refuses a file below the root directory that is a link
+    int checkLink(ExceptionSink* xsink) const {
+        return below_root && isLink(name.c_str()) ? raiseOutside(xsink) : 0;
+    }
+
+    int checkAccess(int mode, ExceptionSink* xsink) const {
+        return ssh_sftp_check_fs_access(policy_path, mode, xsink);
+    }
+
+    //! opens the file; the last name of a path below the root directory is not followed if it is a link
+    int openFile(int flags) const {
+        return ::openat(dir_fd, name.c_str(), flags | O_CLOEXEC | (below_root ? O_NOFOLLOW : 0), 0600);
+    }
+
+    int lstat(struct stat& st) const {
+        return ::fstatat(dir_fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW);
+    }
+
+    int makeDirectory() const {
+        return ::mkdirat(dir_fd, name.c_str(), 0700);
+    }
+
+    int removeDirectory() const {
+        return ::unlinkat(dir_fd, name.c_str(), AT_REMOVEDIR);
+    }
+
+    int remove() const {
+        return ::unlinkat(dir_fd, name.c_str(), 0);
+    }
+
+    int renameTo(const SshLocalFile& target) const {
+        return ::renameat(dir_fd, name.c_str(), target.dir_fd, target.name.c_str());
+    }
+
+private:
+    //! the path for the policy; for a file below the root directory it has no links
+    std::string policy_path;
+    //! the name in the directory, or the path if no directory is open
+    std::string name;
+    std::string real_root;
+    std::vector<std::string> parts;
+    const char* function = "";
+    int dir_fd = AT_FDCWD;
+    bool below_root = false;
+
+    //! opens a directory in the open one without following a link
+    /** @return the descriptor, or -1 with the error in \c errno
+    */
+    int openDirectory(const char* directory) const {
+        int fd;
+        do {
+            fd = ::openat(dir_fd, directory, SSH_OPEN_DIRECTORY);
+        } while (fd < 0 && errno == EINTR);
+        return fd;
+    }
+
+    //! replaces the open directory with one in it, or with "/"
+    /** @return 0 for OK, or the error code; the open directory is not changed then
+    */
+    int enter(const std::string& directory) {
+        const int fd = openDirectory(directory.c_str());
+        if (fd < 0) {
+            return errno;
+        }
+        if (dir_fd >= 0) {
+            ::close(dir_fd);
+        }
+        dir_fd = fd;
+        return 0;
+    }
+
+    //! makes a relative path absolute with the working directory of the process
+    int makeAbsolute(std::string& p, ExceptionSink* xsink) const {
+        if (p.empty() || p[0] == '/') {
+            return 0;
+        }
+        char buf[PATH_MAX];
+        if (!::getcwd(buf, sizeof(buf))) {
+            return raiseErrno(errno, "cannot get the working directory", xsink);
+        }
+        // the kernel gives a name without a leading "/" for a directory that the process cannot reach from its root
+        if (buf[0] != '/') {
+            return raiseErrno(ENOENT, "cannot get the working directory", xsink);
+        }
+        p = std::string(buf) + '/' + p;
+        return 0;
+    }
+
+    bool isLink(const char* file_name) const {
+        struct stat st;
+        return !::fstatat(dir_fd, file_name, &st, AT_SYMLINK_NOFOLLOW) && S_ISLNK(st.st_mode);
+    }
+
+    int raiseOutside(ExceptionSink* xsink) const {
+        xsink->raiseException("SFTPSESSION-FILESYSTEM-ERROR", "%s: the path leaves the root directory of the session or "
+            "has a link below it", function);
         return -1;
     }
 
-    int in_fd = ::open(source_path.c_str(), O_RDONLY | (exclusive ? O_NONBLOCK : 0));
+    int raiseErrno(int err, const char* text, ExceptionSink* xsink) const {
+        xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", err, "%s: %s", function, text);
+        return -1;
+    }
+};
+
+static int ssh_sftp_copy_file(const SshLocalFile& source, const SshLocalFile& target, ExceptionSink* xsink,
+        bool exclusive = false) {
+    const std::string& source_path = source.path;
+    const std::string& target_path = target.path;
+    if (source.checkAccess(QSEC_READ, xsink) || target.checkAccess(QSEC_WRITE, xsink)
+            || source.checkLink(xsink) || target.checkLink(xsink)) {
+        return -1;
+    }
+
+    int in_fd = source.openFile(O_RDONLY | (exclusive ? O_NONBLOCK : 0));
     if (in_fd < 0) {
         xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", errno, "cannot open source file '%s' for read",
             source_path.c_str());
@@ -207,7 +525,7 @@ static int ssh_sftp_copy_file(const std::string& source_path, const std::string&
         }
     }
 
-    int out_fd = ::open(target_path.c_str(), O_WRONLY | O_CREAT | (exclusive ? O_EXCL : O_TRUNC), 0600);
+    int out_fd = target.openFile(O_WRONLY | O_CREAT | (exclusive ? O_EXCL : O_TRUNC));
     if (out_fd < 0) {
         xsink->raiseErrnoException(exclusive ? "SFTP-ATOMIC-PUBLISH-ERROR" : "SFTPSESSION-FILESYSTEM-ERROR",
             errno, "cannot open target file '%s' for write",
@@ -220,7 +538,7 @@ static int ssh_sftp_copy_file(const std::string& source_path, const std::string&
             ::close(out_fd);
         }
         if (exclusive && !complete) {
-            ::unlink(target_path.c_str());
+            target.remove();
         }
     });
 
@@ -324,7 +642,8 @@ static BinaryNode* ssh_sftp_read_binary_file(const std::string& source_path, Exc
 
 static int ssh_sftp_write_binary_file(const std::string& target_path, const BinaryNode& data, bool create_parents,
         ExceptionSink* xsink) {
-    if (ssh_sftp_check_fs_access(target_path, QSEC_WRITE, xsink)) {
+    if (ssh_sftp_check_local_path(target_path, "the target path", xsink)
+            || ssh_sftp_check_fs_access(target_path, QSEC_WRITE, xsink)) {
         return -1;
     }
 
@@ -616,8 +935,8 @@ static bool ssh_sftp_get_real_path(const QoreHashNode* info, const std::string& 
     if (!root_dir_node->strlen()) {
         return false;
     }
-    real_path = root_dir_node->c_str();
-    if (real_path.empty()) {
+    real_path = ssh_get_string(**root_dir_node);
+    if (real_path.find('\0') != std::string::npos) {
         return false;
     }
     root_dir_out = real_path;
@@ -639,10 +958,11 @@ static bool ssh_sftp_get_real_path(const QoreHashNode* info, const std::string& 
 // models SSH_FXP_LSTAT (the final component is not followed, so only the parent is resolved).
 // A residual realpath()->stat() TOCTOU window remains and is documented; it requires the
 // ability to swap an in-root component between the two syscalls.
+// root_is_real: the server has checked the root directory, which had no links; one that has a link now allows nothing
 static bool ssh_sftp_path_within_root(const std::string& root_dir, const std::string& real_path,
-        bool follow_final) {
+        bool follow_final, bool root_is_real) {
     char canon_root[PATH_MAX];
-    if (!realpath(root_dir.c_str(), canon_root)) {
+    if (!realpath(root_dir.c_str(), canon_root) || (root_is_real && root_dir != canon_root)) {
         return false;
     }
 
@@ -662,14 +982,7 @@ static bool ssh_sftp_path_within_root(const std::string& root_dir, const std::st
         return errno == ENOENT || errno == ENOTDIR;
     }
 
-    std::string resolved(canon);
-    std::string root(canon_root);
-    if (resolved == root) {
-        return true;
-    }
-    return resolved.size() > root.size()
-        && resolved.compare(0, root.size(), root) == 0
-        && resolved[root.size()] == '/';
+    return ssh_path_is_within(canon_root, canon);
 }
 
 static bool ssh_sftp_get_hash_string(const QoreHashNode* h, const char* key, std::string& value) {
@@ -682,7 +995,7 @@ static bool ssh_sftp_get_hash_string(const QoreHashNode* h, const char* key, std
         return false;
     }
     QoreStringValueHelper str(v);
-    value = str->c_str();
+    value = ssh_get_string(**str);
     return true;
 }
 
@@ -768,7 +1081,8 @@ public:
     }
 
     SftpSessionPriv(QoreHashNode* info, QoreHashNode* transfer_info, QoreObject* logger, QoreObject* backend,
-            std::shared_ptr<SshSessionHandle> session, ssh_channel channel) : info(info),
+            std::shared_ptr<SshSessionHandle> session, ssh_channel channel, const SshSftpLimits& limits)
+            : sftp_limits(limits), info(info),
             transfer_info(transfer_info), logger(logger), backend(backend), channel(std::move(session), channel),
             next_dir_handle_id(1), next_file_handle_id(1) {
     }
@@ -805,6 +1119,14 @@ public:
         std::lock_guard<std::mutex> lock(m);
         return transfer_info ? reinterpret_cast<QoreHashNode*>(hashdeclSftpTransferInfo->doRuntimeCast(transfer_info, xsink))
                              : nullptr;
+    }
+
+    // returns the root directory of this session, or an empty string
+    std::string getRootDir() const {
+        std::lock_guard<std::mutex> lock(m);
+        std::string rv;
+        ssh_sftp_get_hash_string(info, "root_dir", rv);
+        return rv;
     }
 
     // returns true if this session has been configured read-only; "read_only" is opt-in (absent/false => writable)
@@ -1054,7 +1376,7 @@ public:
         }
 
         std::ostringstream os;
-        os << "SftpSession sent name request_id=" << request_id << " path=" << name;
+        os << "SftpSession sent name request_id=" << request_id << " path=" << ssh_log_value(name);
         logInfo(os.str());
         return 0;
     }
@@ -1159,12 +1481,18 @@ public:
                 return -1;
             }
 
-            std::string name_value = filename_str->c_str();
+            const std::string name_value = ssh_get_string(**filename_str);
+            // a weak reference can lead to another name than when the directory was opened
+            if (ssh_check_string(name_value, "SFTPSESSION-BACKEND-ERROR", "the name of a directory entry", xsink)) {
+                return -1;
+            }
             std::string long_name_value = name_value;
             if (long_name.getType() == NT_STRING) {
                 QoreStringValueHelper long_name_str(long_name);
-                if (long_name_str->strlen()) {
-                    long_name_value = long_name_str->c_str();
+                // a text for display: the name stands for one that is empty or has a zero byte
+                const std::string text = ssh_get_string(**long_name_str);
+                if (!text.empty() && text.find('\0') == std::string::npos) {
+                    long_name_value = text;
                 }
             }
             ssh_sftp_write_u32_be(body, static_cast<uint32_t>(name_value.size()));
@@ -1394,8 +1722,42 @@ public:
         return cls && cls->findMethod(method);
     }
 
+    //! returns the entries of a directory without those whose name has a zero byte, which no client can use
+    /** An entry that is not valid stays in the list: it is refused when it is sent
+    */
+    QoreListNode* getUsableEntries(const QoreListNode& entries, const std::string& path, ExceptionSink* xsink) const {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+        for (size_t i = 0, e = entries.size(); i < e; ++i) {
+            if (!(i % 100) && qore_check_cancel(xsink, "reading the entries of an SFTP directory")) {
+                return nullptr;
+            }
+            const QoreValue entry = entries.retrieveEntry(i);
+            ExceptionSink entry_xsink;
+            QoreCheckedValueHolder entry_holder(&entry_xsink);
+            const QoreHashNode* h = entry_holder.resolve<const QoreHashNode>(entry, "SFTPSESSION-BACKEND-ERROR",
+                "directory entry %zu", i);
+            entry_xsink.clear();
+            if (h) {
+                const QoreValue filename = h->getKeyValue("filename");
+                if (filename.getType() == NT_STRING
+                        && ssh_get_string(**QoreStringValueHelper(filename)).find('\0') != std::string::npos) {
+                    continue;
+                }
+            }
+            rv->push(entry.refSelf(), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
+        }
+        if (rv->size() != entries.size()) {
+            logWarn("SFTP directory entries left out, as their names have a zero byte: path=" + ssh_log_value(path)
+                + " count=" + std::to_string(entries.size() - rv->size()));
+        }
+        return rv.release();
+    }
+
     int handleBackendOpenDir(int request_id, const std::string& normalized_path, ExceptionSink* xsink) {
-        logDetail("SFTP opendir path=" + normalized_path);
+        logDetail("SFTP opendir path=" + ssh_log_value(normalized_path));
         ReferenceHolder<QoreHashNode> typed_backend_req(new QoreHashNode(hashdeclSftpPathRequest, xsink), xsink);
         typed_backend_req->setKeyValue("session_info", getInfo(xsink), xsink);
         typed_backend_req->setKeyValue("path", new QoreStringNode(normalized_path.c_str()), xsink);
@@ -1423,18 +1785,24 @@ public:
             return sendStatus(request_id, SSH_FX_FAILURE, "backend list result is missing entries", "en", xsink);
         }
 
+        ReferenceHolder<QoreListNode> names(getUsableEntries(*entries, normalized_path, xsink), xsink);
+        if (!names) {
+            return -1;
+        }
+
         std::string handle;
         {
             std::lock_guard<std::mutex> lock(m);
             handle = "dir-" + std::to_string(next_dir_handle_id++);
-            dir_handles.emplace(handle, std::unique_ptr<DirectoryHandleState>(new DirectoryHandleState(entries->copy())));
+            std::unique_ptr<DirectoryHandleState> state(new DirectoryHandleState(names.release()));
+            dir_handles.emplace(handle, std::move(state));
         }
 
         return sendHandle(request_id, handle, xsink);
     }
 
     int handleBackendReadDir(int request_id, const std::string& handle, ExceptionSink* xsink) {
-        logDebug("SFTP readdir handle=" + handle);
+        logDebug("SFTP readdir handle=" + ssh_log_value(handle));
         constexpr size_t page_size = 64;
         QoreListNode* copied_entries = nullptr;
         size_t offset = 0;
@@ -1464,7 +1832,7 @@ public:
     }
 
     int handleBackendOpenRead(int request_id, const std::string& normalized_path, uint32_t pflags, ExceptionSink* xsink) {
-        logDetail("SFTP open-read path=" + normalized_path);
+        logDetail("SFTP open-read path=" + ssh_log_value(normalized_path));
         if (!(pflags & SSH_FXF_READ) || (pflags & (SSH_FXF_WRITE | SSH_FXF_APPEND | SSH_FXF_CREAT | SSH_FXF_TRUNC
                 | SSH_FXF_EXCL))) {
             return sendStatus(request_id, SSH_FX_PERMISSION_DENIED, "write access is not supported", "en", xsink);
@@ -1540,7 +1908,7 @@ public:
     }
 
     int handleBackendOpenWrite(int request_id, const std::string& normalized_path, uint32_t pflags, ExceptionSink* xsink) {
-        logDetail("SFTP open-write path=" + normalized_path);
+        logDetail("SFTP open-write path=" + ssh_log_value(normalized_path));
         if (!(pflags & SSH_FXF_WRITE)) {
             return sendStatus(request_id, SSH_FX_PERMISSION_DENIED, "write access was requested without write flags", "en",
                 xsink);
@@ -1588,7 +1956,7 @@ public:
     }
 
     int handleBackendRead(int request_id, const std::string& handle, uint64_t offset, uint32_t length, ExceptionSink* xsink) {
-        logDebug("SFTP read handle=" + handle + " offset=" + std::to_string(offset) + " length=" + std::to_string(length));
+        logDebug("SFTP read handle=" + ssh_log_value(handle) + " offset=" + std::to_string(offset) + " length=" + std::to_string(length));
         std::string chunk;
         bool eof = false;
         bool invalid = false;
@@ -1704,14 +2072,14 @@ public:
         ExceptionSink cleanup;
         abandonBackendFileState(*state, &cleanup);
         if (cleanup) {
-            logWarn("backend abortWrite failed for " + state->path);
+            logWarn("backend abortWrite failed for " + ssh_log_value(state->path));
             cleanup.clear();
         }
     }
 
     int handleBackendWrite(int request_id, const std::string& handle, uint64_t offset, const std::string& data,
             ExceptionSink* xsink) {
-        logDebug("SFTP write handle=" + handle + " offset=" + std::to_string(offset) + " length=" + std::to_string(data.size()));
+        logDebug("SFTP write handle=" + ssh_log_value(handle) + " offset=" + std::to_string(offset) + " length=" + std::to_string(data.size()));
         bool acknowledged = false;
         ON_BLOCK_EXIT([&]() {
             if (!acknowledged) {
@@ -1851,7 +2219,7 @@ public:
                 ExceptionSink cleanup;
                 abandonBackendFileState(state, &cleanup);
                 if (cleanup) {
-                    logWarn("backend abortWrite failed after close error for " + state.path);
+                    logWarn("backend abortWrite failed after close error for " + ssh_log_value(state.path));
                     cleanup.clear();
                 }
             }
@@ -1919,7 +2287,7 @@ public:
         }
         if (file_state) {
             logDetail("SFTP " + std::string(file_state->write_mode ? "close-write" : "close-read")
-                + " path=" + file_state->path);
+                + " path=" + ssh_log_value(file_state->path));
             if (finalizeBackendFileState(*file_state, true, request_id, xsink)) {
                 if (*xsink) {
                     return -1;
@@ -1932,7 +2300,7 @@ public:
     }
 
     int handleBackendFstat(int request_id, const std::string& handle, ExceptionSink* xsink) {
-        logDetail("SFTP fstat handle=" + handle);
+        logDetail("SFTP fstat handle=" + ssh_log_value(handle));
         QoreHashNode* copied_metadata = nullptr;
         bool invalid = false;
         {
@@ -1987,7 +2355,7 @@ public:
 
     int handleBackendFsetstat(int request_id, const std::string& handle,
             const unsigned char* attrs_ptr, size_t attrs_size, size_t attrs_offset, ExceptionSink* xsink) {
-        logDetail("SFTP fsetstat handle=" + handle);
+        logDetail("SFTP fsetstat handle=" + ssh_log_value(handle));
         std::string path;
         bool invalid = false;
         {
@@ -2030,7 +2398,7 @@ public:
 
     int handleBackendSetstat(int request_id, const std::string& normalized_path,
             const unsigned char* attrs_ptr, size_t attrs_size, size_t attrs_offset, ExceptionSink* xsink) {
-        logDetail("SFTP setstat path=" + normalized_path);
+        logDetail("SFTP setstat path=" + ssh_log_value(normalized_path));
         if (!backendHasMethod("setstat")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "setstat is not supported", "en", xsink);
         }
@@ -2057,7 +2425,7 @@ public:
     int handleBackendPathOperation(const char* method, int request_id, const std::string& normalized_path,
             const char* operation, const char* unsupported_message, const char* success_message, bool path_not_found,
             ExceptionSink* xsink) {
-        logDetail("SFTP " + std::string(operation) + " path=" + normalized_path);
+        logDetail("SFTP " + std::string(operation) + " path=" + ssh_log_value(normalized_path));
         if (!backendHasMethod(method)) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, unsupported_message, "en", xsink);
         }
@@ -2086,7 +2454,7 @@ public:
 
     int handleBackendRename(int request_id, const std::string& normalized_path, const std::string& target_path,
             ExceptionSink* xsink) {
-        logDetail("SFTP rename path=" + normalized_path + " target=" + target_path);
+        logDetail("SFTP rename path=" + ssh_log_value(normalized_path) + " target=" + ssh_log_value(target_path));
         if (!backendHasMethod("rename")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "rename is not supported", "en", xsink);
         }
@@ -2115,7 +2483,7 @@ public:
 
     int handleBackendSymlink(int request_id, const std::string& link_path, const std::string& target_path,
             ExceptionSink* xsink) {
-        logDetail("SFTP symlink link=" + link_path + " target=" + target_path);
+        logDetail("SFTP symlink link=" + ssh_log_value(link_path) + " target=" + ssh_log_value(target_path));
         if (!backendHasMethod("symlink")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "symlink is not supported", "en", xsink);
         }
@@ -2143,7 +2511,7 @@ public:
     }
 
     int handleBackendReadlink(int request_id, const std::string& normalized_path, ExceptionSink* xsink) {
-        logDetail("SFTP readlink path=" + normalized_path);
+        logDetail("SFTP readlink path=" + ssh_log_value(normalized_path));
         if (!backendHasMethod("readlink")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "readlink is not supported", "en", xsink);
         }
@@ -2181,7 +2549,10 @@ public:
             return sendStatus(request_id, SSH_FX_FAILURE, "backend did not return target_path", "en", xsink);
         }
         QoreStringValueHelper target_str(target_val);
-        std::string target = target_str->c_str();
+        const std::string target = ssh_get_string(**target_str);
+        if (target.find('\0') != std::string::npos) {
+            return sendStatus(request_id, SSH_FX_FAILURE, "backend result is invalid", "en", xsink);
+        }
         return sendName(request_id, target, target, xsink);
     }
 
@@ -2205,7 +2576,7 @@ public:
     }
 
     int handleBackendStatvfs(int request_id, const std::string& normalized_path, ExceptionSink* xsink) {
-        logDetail("SFTP statvfs path=" + normalized_path);
+        logDetail("SFTP statvfs path=" + ssh_log_value(normalized_path));
         if (!backendHasMethod("statvfs")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "statvfs is not supported", "en", xsink);
         }
@@ -2395,8 +2766,14 @@ public:
                 if (backend_path.getType() == NT_STRING) {
                     QoreStringValueHelper str(backend_path);
                     if (str->strlen()) {
-                        final_path = str->c_str();
+                        final_path = ssh_get_string(**str);
                     }
+                }
+                if (final_path.find('\0') != std::string::npos) {
+                    if (sendStatus(request_id, SSH_FX_FAILURE, "backend result is invalid", "en", xsink)) {
+                        return nullptr;
+                    }
+                    return msg.release();
                 }
                 if (sendName(request_id, final_path, final_path, xsink)) {
                     return nullptr;
@@ -2499,8 +2876,10 @@ public:
 
             // M-4: confine the resolved (symlink-followed) path within the canonical root so a
             // symlinked component cannot leak metadata for files outside the virtual root.
-            if (!ssh_sftp_path_within_root(root_dir, real_path, type != SSH_FXP_LSTAT)) {
-                if (sendStatus(request_id, SSH_FX_NO_SUCH_PATH, "path escapes the configured SFTP root", "en", xsink)) {
+            // the client gets the same answer as for a file that does not exist
+            if (!ssh_sftp_path_within_root(root_dir, real_path, type != SSH_FXP_LSTAT,
+                    !sftp_limits.root_dir.empty())) {
+                if (sendStatus(request_id, SSH_FX_NO_SUCH_FILE, strerror(ENOENT), "en", xsink)) {
                     return nullptr;
                 }
                 return msg.release();
@@ -3196,7 +3575,8 @@ public:
             backend_req->setKeyValue("data", data_node->refSelf(), xsink);
             backend_req->setKeyValue("size", static_cast<int64>(data_node->size()), xsink);
         } else if (!source_path.empty()) {
-            if (ssh_sftp_check_fs_access(source_path, QSEC_READ, xsink)) {
+            if (ssh_sftp_check_local_path(source_path, "the \"source_path\" of the request", xsink)
+                    || ssh_sftp_check_fs_access(source_path, QSEC_READ, xsink)) {
                 return nullptr;
             }
             ReferenceHolder<BinaryNode> source_data(ssh_sftp_read_binary_file(source_path, xsink), xsink);
@@ -3266,7 +3646,7 @@ public:
 
         {
             std::ostringstream os;
-            os << "SftpSession submit path=" << normalized_path;
+            os << "SftpSession submit path=" << ssh_log_value(normalized_path);
             logInfo(os.str());
         }
 
@@ -3348,7 +3728,7 @@ public:
 
         {
             std::ostringstream os;
-            os << "SftpSession retrieve path=" << normalized_path;
+            os << "SftpSession retrieve path=" << ssh_log_value(normalized_path);
             logInfo(os.str());
         }
 
@@ -3431,7 +3811,7 @@ public:
 
         {
             std::ostringstream os;
-            os << "SftpSession completeRetrieve path=" << normalized_path;
+            os << "SftpSession completeRetrieve path=" << ssh_log_value(normalized_path);
             std::string completion_mode;
             if (!ssh_sftp_get_hash_string(*typed_req, "completion_mode", completion_mode)) {
                 QoreCheckedValueHolder metadata_holder(xsink);
@@ -3445,7 +3825,7 @@ public:
                 }
             }
             if (!completion_mode.empty()) {
-                os << " completion_mode=" << completion_mode;
+                os << " completion_mode=" << ssh_log_value(completion_mode);
             }
             logInfo(os.str());
         }
@@ -3458,18 +3838,49 @@ public:
             return 0;
         }
 
+        // the session has values within the limits of the server; only what the callback gives can change them
+        SshSftpValues values;
+        if (sftp_limits.active()) {
+            if (ssh_sftp_get_values(result, values, xsink)) {
+                return -1;
+            }
+            const bool has_root_dir = values.has_root_dir;
+            const char* limit = ssh_sftp_apply_limits(sftp_limits, values);
+            if (limit) {
+                std::string session_id, username;
+                {
+                    std::lock_guard<std::mutex> lock(m);
+                    const QoreHashNode* session_info = info->getKeyValue("session_info").get<QoreHashNode>();
+                    ssh_sftp_get_hash_string(session_info, "session_id", session_id);
+                    ssh_sftp_get_hash_string(session_info, "username", username);
+                }
+                ReferenceHolder<QoreObject> logger_holder(getLogger(), xsink);
+                return ssh_sftp_refuse_limit("result of the factory callback", limit, session_id, username,
+                    *logger_holder, xsink);
+            }
+            values.has_root_dir = has_root_dir;
+        }
+
         ReferenceHolder<QoreHashNode> copied_transfer_info(nullptr, xsink);
         {
             std::lock_guard<std::mutex> lock(m);
 
-            if (result->existsKey("root_dir")) {
+            if (!sftp_limits.root_dir.empty()) {
+                if (values.has_root_dir) {
+                    info->setKeyValue("root_dir", new QoreStringNode(values.root_dir), xsink);
+                    if (*xsink) {
+                        return -1;
+                    }
+                }
+            } else if (result->existsKey("root_dir")) {
                 info->setKeyValue("root_dir", result->getKeyValue("root_dir").refSelf(), xsink);
                 if (*xsink) {
                     return -1;
                 }
             }
 
-            if (result->existsKey("read_only")) {
+            // a key without a value does not change the session
+            if (!result->getKeyValue("read_only").isNullOrNothing()) {
                 bool read_only = result->getKeyValue("read_only").getAsBool();
                 if (*xsink) {
                     xsink->raiseException("SFTPSESSION-FACTORY-ERROR",
@@ -3625,7 +4036,7 @@ public:
                     bool has_err = false;
                     if (err.getType() == NT_STRING) {
                         QoreStringValueHelper str(err);
-                        msg += str->c_str();
+                        msg += ssh_log_value(**str);
                         has_err = true;
                     }
                     if (desc.getType() == NT_STRING) {
@@ -3633,7 +4044,7 @@ public:
                         if (has_err) {
                             msg += ": ";
                         }
-                        msg += str->c_str();
+                        msg += ssh_log_value(**str);
                     }
                 }
                 logWarn(msg);
@@ -3670,6 +4081,13 @@ public:
 
         std::string temporary_path;
         ssh_sftp_get_hash_string(*current_transfer_info, "temporary_path", temporary_path);
+        const std::string root = getRootDir();
+        if (ssh_sftp_check_local_path(source_path, "the source path", xsink)
+                || ssh_sftp_check_local_path(final_path, "the \"final_path\" of the transfer info", xsink)
+                || ssh_sftp_check_local_path(temporary_path, "the \"temporary_path\" of the transfer info", xsink)
+                || ssh_sftp_check_local_path(root, "the root directory of the session", xsink)) {
+            return nullptr;
+        }
         bool atomic_publish = current_transfer_info->getKeyValue("atomic_publish").getAsBool();
         if (*xsink) {
             xsink->raiseException("SFTPSESSION-TRANSFER-ERROR",
@@ -3687,36 +4105,41 @@ public:
             return nullptr;
         }
 
-        int source_access = move ? QSEC_READ | QSEC_WRITE : QSEC_READ;
-        if (atomic_publish && move) {
-            source_access |= QSEC_DELETE;
-        }
-        if (ssh_sftp_check_fs_access(source_path, source_access, xsink)) {
+        const SshLocalFile source(source_path);
+        if (source.checkAccess(move ? QSEC_READ | QSEC_WRITE | QSEC_DELETE : QSEC_READ, xsink)) {
             return nullptr;
         }
-        if (ssh_sftp_check_fs_access(final_path, atomic_publish ? QSEC_WRITE | QSEC_CREATE : QSEC_WRITE, xsink)) {
+        const char* function = "SftpSession::publishLocalFile()";
+        const bool root_is_real = !sftp_limits.root_dir.empty();
+        SshLocalFile target(final_path);
+        if (target.setRoot(root, root_is_real, function, create_parents, xsink)
+                || target.checkAccess(atomic_publish ? QSEC_WRITE | QSEC_CREATE : QSEC_WRITE, xsink)) {
             return nullptr;
         }
-        if (stage_copy && ssh_sftp_check_fs_access(temporary_path, QSEC_WRITE | QSEC_CREATE | QSEC_DELETE, xsink)) {
+        SshLocalFile stage(temporary_path);
+        if (stage_copy && (stage.setRoot(root, root_is_real, function, create_parents, xsink)
+                || stage.checkAccess(QSEC_WRITE | QSEC_CREATE | QSEC_DELETE, xsink))) {
             return nullptr;
         }
 
-        if (create_parents && ssh_sftp_ensure_parent_dirs(final_path, xsink)) {
+        if (target.open(create_parents, xsink)) {
             return nullptr;
         }
 
         if (qore_check_cancel(xsink, "sftp local publish")) {
             return nullptr;
         }
+        // the policy was asked for the path of one file: a directory would move everything below it
+        struct stat source_stat;
+        if (move && (source.lstat(source_stat) || !S_ISREG(source_stat.st_mode))) {
+            xsink->raiseException("SFTP-ATOMIC-PUBLISH-ERROR", "%s requires a regular source file",
+                atomic_publish ? "atomic move" : "a move");
+            return nullptr;
+        }
         if (atomic_publish) {
-            struct stat source_stat;
-            if (move && (::lstat(source_path.c_str(), &source_stat) || !S_ISREG(source_stat.st_mode))) {
-                xsink->raiseException("SFTP-ATOMIC-PUBLISH-ERROR", "atomic move requires a regular source file");
-                return nullptr;
-            }
             // A dangling final symlink could expose the staging name while a copy is still in progress.
             struct stat st;
-            if (!::lstat(final_path.c_str(), &st)) {
+            if (!target.lstat(st)) {
                 if (!S_ISREG(st.st_mode)) {
                     xsink->raiseException("SFTP-ATOMIC-PUBLISH-ERROR", "existing destination must be a regular file");
                     return nullptr;
@@ -3731,7 +4154,10 @@ public:
             }
         }
         if (move) {
-            if (::rename(source_path.c_str(), final_path.c_str())) {
+            if (target.checkLink(xsink)) {
+                return nullptr;
+            }
+            if (source.renameTo(target)) {
                 xsink->raiseErrnoException("SFTP-ATOMIC-PUBLISH-ERROR", errno,
                     "cannot rename local file '%s' to '%s'", source_path.c_str(), final_path.c_str());
                 return nullptr;
@@ -3739,37 +4165,40 @@ public:
         } else if (stage_copy) {
             // A competing rename of a regular file cannot replace this reservation. The payload
             // remains private even on filesystems that fold two different sibling spellings together.
-            const std::string payload_path = temporary_path + "/payload";
-            if (ssh_sftp_check_fs_access(payload_path, QSEC_WRITE | QSEC_CREATE | QSEC_DELETE, xsink)) {
+            SshLocalFile payload(temporary_path);
+            if (payload.setRoot(root, root_is_real, function, create_parents, xsink) || target.openSibling(stage, xsink)
+                    || target.openSibling(payload, xsink)) {
                 return nullptr;
             }
-            if (::mkdir(temporary_path.c_str(), 0700)) {
+            if (stage.makeDirectory()) {
                 xsink->raiseErrnoException("SFTP-ATOMIC-PUBLISH-ERROR", errno,
                     "cannot reserve temporary directory '%s'", temporary_path.c_str());
                 return nullptr;
             }
             ON_BLOCK_EXIT([&]() {
-                ::rmdir(temporary_path.c_str());
+                stage.removeDirectory();
             });
-            if (ssh_sftp_copy_file(source_path, payload_path, xsink, true)) {
+            if (payload.enterDirectory("payload", xsink)
+                    || payload.checkAccess(QSEC_WRITE | QSEC_CREATE | QSEC_DELETE, xsink)
+                    || ssh_sftp_copy_file(source, payload, xsink, true)) {
                 return nullptr;
             }
             bool renamed = false;
             ON_BLOCK_EXIT([&]() {
                 if (!renamed) {
-                    ::unlink(payload_path.c_str());
+                    payload.remove();
                 }
             });
             if (qore_check_cancel(xsink, "sftp atomic publish")) {
                 return nullptr;
             }
-            if (::rename(payload_path.c_str(), final_path.c_str())) {
+            if (payload.renameTo(target)) {
                 xsink->raiseErrnoException("SFTP-ATOMIC-PUBLISH-ERROR", errno,
                     "cannot rename staged file into '%s'", final_path.c_str());
                 return nullptr;
             }
             renamed = true;
-        } else if (ssh_sftp_copy_file(source_path, final_path, xsink)) {
+        } else if (ssh_sftp_copy_file(source, target, xsink)) {
             return nullptr;
         }
 
@@ -3824,22 +4253,44 @@ public:
             return nullptr;
         }
 
-        if (ssh_sftp_check_fs_access(source_path, move ? QSEC_READ | QSEC_WRITE : QSEC_READ, xsink)
-                || ssh_sftp_check_fs_access(target_path, QSEC_WRITE, xsink)) {
+        const std::string root = getRootDir();
+        if (ssh_sftp_check_local_path(target_path, "the target path", xsink)
+                || ssh_sftp_check_local_path(source_path, "the path of the planned file", xsink)
+                || ssh_sftp_check_local_path(root, "the root directory of the session", xsink)) {
             return nullptr;
         }
 
-        if (create_parents && ssh_sftp_ensure_parent_dirs(target_path, xsink)) {
+        SshLocalFile source(source_path);
+        SshLocalFile target(target_path);
+        if (source.setRoot(root, !sftp_limits.root_dir.empty(), "SftpSession::retrieveLocalFile()", false,
+                    xsink)
+                || source.checkAccess(move ? QSEC_READ | QSEC_WRITE | QSEC_DELETE : QSEC_READ, xsink)
+                || target.checkAccess(QSEC_WRITE, xsink)
+                || source.open(false, xsink) || target.open(create_parents, xsink)) {
             return nullptr;
         }
 
         if (move) {
-            if (::rename(source_path.c_str(), target_path.c_str())) {
+            if (source.checkLink(xsink)) {
+                return nullptr;
+            }
+            // as in publishLocalFile(): the policy was asked for the path of one file
+            struct stat st;
+            if (source.lstat(st)) {
+                xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", errno, "cannot inspect planned file '%s'",
+                    source_path.c_str());
+                return nullptr;
+            }
+            if (!S_ISREG(st.st_mode)) {
+                xsink->raiseException("SFTPSESSION-FILESYSTEM-ERROR", "a move requires a regular source file");
+                return nullptr;
+            }
+            if (source.renameTo(target)) {
                 xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", errno,
                     "cannot rename retrieved file '%s' to local path '%s'", source_path.c_str(), target_path.c_str());
                 return nullptr;
             }
-        } else if (ssh_sftp_copy_file(source_path, target_path, xsink)) {
+        } else if (ssh_sftp_copy_file(source, target, xsink)) {
             return nullptr;
         }
 
@@ -4107,7 +4558,7 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_DETAIL, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_DETAIL, msg);
     }
 
     void logInfo(const std::string& msg) const {
@@ -4115,7 +4566,7 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_INFO, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_INFO, msg);
     }
 
     void logWarn(const std::string& msg) const {
@@ -4123,7 +4574,7 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_WARN, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_WARN, msg);
     }
 
     void logDebug(const std::string& msg) const {
@@ -4131,7 +4582,7 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_DEBUG, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_DEBUG, msg);
     }
 
     void logError(const std::string& msg) const {
@@ -4139,9 +4590,11 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_ERROR, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_ERROR, msg);
     }
 
+    // the limits of the server for SFTP sessions: set when the session is created and never changed
+    const SshSftpLimits sftp_limits;
     QoreHashNode* info;
     QoreHashNode* transfer_info;
     mutable std::mutex m;
@@ -4680,7 +5133,7 @@ hash<SftpOperationResult> SftpSession::retrieveToLocalFile(string path, string t
         return QoreValue();
     }
 
-    if (ssh_sftp_write_binary_file(target_path->c_str(), *data_bin, create_parents, xsink)) {
+    if (ssh_sftp_write_binary_file(ssh_get_string(*target_path), *data_bin, create_parents, xsink)) {
         return QoreValue();
     }
 
@@ -4732,7 +5185,7 @@ hash<SftpOperationResult> SftpSession::retrieveToLocalFile(hash<SftpOpenRequest>
         return QoreValue();
     }
 
-    if (ssh_sftp_write_binary_file(target_path->c_str(), *data_bin, create_parents, xsink)) {
+    if (ssh_sftp_write_binary_file(ssh_get_string(*target_path), *data_bin, create_parents, xsink)) {
         return QoreValue();
     }
 
@@ -4771,10 +5224,20 @@ hash<SftpOperationResult> SftpSession::retrieveToLocalFile(hash<SftpOpenRequest>
     the destination and removes the reservation.
     An atomic move renames the source directly and requires the same filesystem.
 
-    @throw SFTP-ATOMIC-PUBLISH-ERROR staging is unsuitable or the commit rename failed
+    If the session has a root directory, a destination below it is used through the directories that hold it: a link
+    below the root directory is not followed, and is refused also if its target is inside.  The root directory itself
+    can be a link.  The answer to a STAT request of the client is different, as it changes nothing: a session without
+    a backend follows a link whose target is inside the root directory, and answers "no such file" for any other.
+
+    @throw SFTPSESSION-FILESYSTEM-ERROR a directory or file cannot be used, or the destination leaves the root
+    directory of the session or has a link below it
+
+    @throw SFTP-ATOMIC-PUBLISH-ERROR staging is unsuitable, the source of a move is not a regular file, or the commit
+    rename failed
 
     @param source_path the local staged file to publish
-    @param move if set to <tt>True</tt>, renames the source instead of copying it
+    @param move if set to <tt>True</tt>, renames the source instead of copying it; the source must be a regular file,
+    and code in a sandbox needs the right to delete it
     @param create_parents if set to <tt>True</tt>, creates parent directories as needed
     @return the updated <tt>SftpTransferInfo</tt> with @c completed set to <tt>True</tt>
 
@@ -4785,7 +5248,7 @@ hash<SftpOperationResult> SftpSession::retrieveToLocalFile(hash<SftpOpenRequest>
  */
 hash<SftpTransferInfo> SftpSession::publishLocalFile(string source_path, bool move = False,
         bool create_parents = True) [flags=NAMED_ARGS] {
-    return priv->publishLocalFile(source_path->c_str(), move, create_parents, xsink);
+    return priv->publishLocalFile(ssh_get_string(*source_path), move, create_parents, xsink);
 }
 
 //! Retrieves a planned file to a local destination
@@ -4793,8 +5256,17 @@ hash<SftpTransferInfo> SftpSession::publishLocalFile(string source_path, bool mo
     file to a local destination path. This is intended for controlled outbound
     retrieval or claim-style handoff workflows.
 
+    If the session has a root directory, a planned file below it is used through the directories that hold it: a link
+    below the root directory is not followed, and is refused also if its target is inside.  The root directory itself
+    can be a link.  The answer to a STAT request of the client is different, as it changes nothing: a session without
+    a backend follows a link whose target is inside the root directory, and answers "no such file" for any other.
+
+    @throw SFTPSESSION-FILESYSTEM-ERROR a directory or file cannot be used, or the planned file leaves the root
+    directory of the session or has a link below it
+
     @param target_path the local destination path
-    @param move if set to <tt>True</tt>, renames the source into place instead of copying it
+    @param move if set to <tt>True</tt>, renames the source into place instead of copying it; the planned file must be
+    a regular file, and code in a sandbox needs the right to delete it
     @param create_parents if set to <tt>True</tt>, creates parent directories as needed
     @return the updated <tt>SftpTransferInfo</tt> with @c completed set to <tt>True</tt>
 
@@ -4805,7 +5277,7 @@ hash<SftpTransferInfo> SftpSession::publishLocalFile(string source_path, bool mo
  */
 hash<SftpTransferInfo> SftpSession::retrieveLocalFile(string target_path, bool move = False,
         bool create_parents = True) [flags=NAMED_ARGS] {
-    return priv->retrieveLocalFile(target_path->c_str(), move, create_parents, xsink);
+    return priv->retrieveLocalFile(ssh_get_string(*target_path), move, create_parents, xsink);
 }
 
 //! Returns the configured logger object
@@ -4839,7 +5311,7 @@ nothing SftpSession::close() {
 
 DLLLOCAL QoreObject* ssh_new_sftp_session_object(QoreProgram* pgm, QoreHashNode* info, QoreHashNode* transfer_info,
         const QoreObject* logger, QoreObject* backend, std::shared_ptr<SshSessionHandle> session, ssh_channel channel,
-        ExceptionSink* xsink) {
+        const SshSftpLimits& limits, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> info_holder(info, xsink);
     ReferenceHolder<QoreHashNode> transfer_info_holder(transfer_info, xsink);
     ReferenceHolder<QoreObject> logger_holder(logger ? logger->objectRefSelf() : nullptr, xsink);
@@ -4855,7 +5327,7 @@ DLLLOCAL QoreObject* ssh_new_sftp_session_object(QoreProgram* pgm, QoreHashNode*
     ReferenceHolder<QoreObject> obj(new QoreObject(QC_SFTPSESSION, pgm), xsink);
     obj->setPrivate(CID_SFTPSESSION,
         new SftpSessionPriv(info_holder.release(), transfer_info_holder.release(), logger_holder.release(),
-            backend_holder.release(), std::move(session), channel));
+            backend_holder.release(), std::move(session), channel, limits));
     keep_resources = true;
     return obj.release();
 }

@@ -24,6 +24,10 @@
 #include "ssh-module.h"
 
 #include <dlfcn.h>
+#include <limits.h>
+#include <qore/QoreAbstractLoggerInterface.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 
 static QoreNamespace SshNS("Qore::Ssh");
 
@@ -178,6 +182,8 @@ hashdecl Qore::Ssh::SshServerConfig {
     //! optional audit configuration hash
     *hash<auto> audit_config;
     //! optional SFTP configuration hash
+    /** \c root_dir and \c read_only are the limits of every SFTP session of the server; see @ref sshsftplimits
+    */
     *hash<auto> sftp_config;
     //! optional default command timeout in milliseconds
     *int default_command_timeout_ms;
@@ -318,6 +324,8 @@ hashdecl Qore::Ssh::SshAuthDecision {
     //! optional command policy attached to the session
     *hash<auto> command_policy;
     //! optional SFTP policy attached to the session
+    /** \c root_dir and \c read_only must be within the limits of the server; see @ref sshsftplimits
+    */
     *hash<auto> sftp_policy;
     //! optional arbitrary session data
     *hash<auto> session_data;
@@ -931,6 +939,215 @@ static void ssh_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     SshNS.addSystemClass(initSftpSessionClass(SshNS));
     SshNS.addSystemClass(initSshSessionClass(SshNS));
     SshNS.addSystemClass(initSshServerClass(SshNS));
+}
+
+// returns the number of bytes of a valid UTF-8 character and the character, or 0 if the bytes are not valid UTF-8
+static size_t ssh_get_utf8_char(const std::string& s, size_t pos, unsigned& code) {
+    const unsigned char c = static_cast<unsigned char>(s[pos]);
+    if (c < 0x80) {
+        code = c;
+        return 1;
+    }
+    const size_t len = c >= 0xc2 && c < 0xe0 ? 2 : (c >= 0xe0 && c < 0xf0 ? 3 : (c >= 0xf0 && c < 0xf5 ? 4 : 0));
+    if (!len || pos + len > s.size()) {
+        return 0;
+    }
+    code = c & (0x7f >> len);
+    for (size_t i = 1; i < len; ++i) {
+        const unsigned char n = static_cast<unsigned char>(s[pos + i]);
+        if ((n & 0xc0) != 0x80) {
+            return 0;
+        }
+        code = (code << 6) | (n & 0x3f);
+    }
+    // overlong forms, surrogates and values that are too large
+    if ((len == 3 && (code < 0x800 || (code >= 0xd800 && code < 0xe000)))
+            || (len == 4 && (code < 0x10000 || code > 0x10ffff))) {
+        return 0;
+    }
+    return len;
+}
+
+// returns true if a character can start a new line, change the order of the text around it, or is not visible
+static bool ssh_is_log_control(unsigned code) {
+    // control characters, line separators, annotation marks, and the characters that Unicode lets a program ignore when it
+    // shows a text (Default_Ignorable_Code_Point), which include those that change the direction of the text
+    static constexpr struct {
+        unsigned first;
+        unsigned last;
+    } ranges[] = {
+        {0x0, 0x1f}, {0x7f, 0x9f}, {0xad, 0xad}, {0x34f, 0x34f}, {0x61c, 0x61c}, {0x115f, 0x1160}, {0x17b4, 0x17b5},
+        {0x180b, 0x180f}, {0x200b, 0x200f}, {0x2028, 0x202e}, {0x2060, 0x206f}, {0x3164, 0x3164}, {0xfe00, 0xfe0f},
+        {0xfeff, 0xfeff}, {0xffa0, 0xffa0}, {0xfff0, 0xfffb}, {0x1bca0, 0x1bca3}, {0x1d173, 0x1d17a},
+        {0xe0000, 0xe0fff},
+    };
+    for (const auto& i : ranges) {
+        if (code <= i.last) {
+            return code >= i.first;
+        }
+    }
+    return false;
+}
+
+std::string ssh_log_value(const std::string& value, size_t max_bytes) {
+    std::string rv;
+    bool quote = value.empty();
+    size_t pos = 0;
+    while (pos < value.size()) {
+        unsigned code = 0;
+        const size_t len = ssh_get_utf8_char(value, pos, code);
+        // a character is never cut
+        if (pos + (len ? len : 1) > max_bytes) {
+            break;
+        }
+        char buf[16];
+        if (!len) {
+            snprintf(buf, sizeof buf, "\\x%02x", static_cast<unsigned char>(value[pos]));
+            rv += buf;
+            ++pos;
+            continue;
+        }
+        if (code == '\n') {
+            rv += "\\n";
+        } else if (code == '\r') {
+            rv += "\\r";
+        } else if (code == '\t') {
+            rv += "\\t";
+        } else if (ssh_is_log_control(code)) {
+            snprintf(buf, sizeof buf, code < 0x80 ? "\\x%02x" : code < 0x10000 ? "\\u%04x" : "\\U%08x", code);
+            rv += buf;
+        } else {
+            if (code == '"' || code == '\\') {
+                rv += '\\';
+            }
+            quote = quote || code == ' ' || code == '"' || code == '=';
+            rv.append(value, pos, len);
+        }
+        pos += len;
+    }
+    if (quote) {
+        rv = '"' + rv + '"';
+    }
+    if (pos < value.size()) {
+        rv += "...(" + std::to_string(value.size()) + " bytes)";
+    }
+    return rv;
+}
+
+std::string ssh_log_value(const QoreString& value, size_t max_bytes) {
+    return ssh_log_value(ssh_get_string(value), max_bytes);
+}
+
+void ssh_log_message(QoreObject* logger, int level, const std::string& msg) {
+    if (!logger) {
+        return;
+    }
+
+    ExceptionSink xsink;
+    const QoreMethod* m = logger->getClass()->findMethod("logArgs");
+    if (!m) {
+        return;
+    }
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
+    args->push(level, &xsink);
+    // the logger takes a format string: the message, which can have values from the client, is its argument
+    args->push(new QoreStringNode("%s"), &xsink);
+    args->push(new QoreStringNode(msg, QCS_UTF8), &xsink);
+    if (xsink) {
+        return;
+    }
+    ValueHolder rv(logger->evalMethod(*m, *args, &xsink), &xsink);
+}
+
+std::string ssh_get_string(const QoreString& str) {
+    return std::string(str.c_str(), str.size());
+}
+
+int ssh_check_string(const std::string& str, const char* err, const char* what, ExceptionSink* xsink) {
+    if (str.find('\0') == std::string::npos) {
+        return 0;
+    }
+    xsink->raiseException(err, "%s must not have a zero byte", what);
+    return -1;
+}
+
+bool ssh_path_is_within(const std::string& dir, const std::string& path) {
+    return dir == "/" || path == dir
+        || (path.size() > dir.size() && !path.compare(0, dir.size(), dir) && path[dir.size()] == '/');
+}
+
+// gets the path of an existing directory without links
+static bool ssh_get_real_directory(const std::string& path, std::string& real_path) {
+    char buf[PATH_MAX];
+    struct stat st;
+    if (!realpath(path.c_str(), buf) || stat(buf, &st) || !S_ISDIR(st.st_mode)) {
+        return false;
+    }
+    real_path = buf;
+    return true;
+}
+
+int ssh_sftp_get_values(const QoreHashNode* h, SshSftpValues& values, ExceptionSink* xsink) {
+    if (!h) {
+        return 0;
+    }
+    const QoreValue root_dir = h->getKeyValue("root_dir");
+    if (!root_dir.isNullOrNothing()) {
+        if (root_dir.getType() != NT_STRING) {
+            xsink->raiseException("SSH-SFTP-LIMIT-ERROR", "the \"root_dir\" value of an SFTP session must be a string; "
+                "got type \"%s\"", root_dir.getTypeName());
+            return -1;
+        }
+        QoreStringValueHelper str(root_dir);
+        values.has_root_dir = true;
+        values.root_dir = ssh_get_string(**str);
+        if (ssh_check_string(values.root_dir, "SSH-SFTP-LIMIT-ERROR", "the \"root_dir\" value of an SFTP session",
+                xsink)) {
+            return -1;
+        }
+    }
+    const QoreValue read_only = h->getKeyValue("read_only");
+    if (!read_only.isNullOrNothing()) {
+        values.read_only = read_only.getAsBool() ? 1 : 0;
+    }
+    return 0;
+}
+
+const char* ssh_sftp_apply_limits(const SshSftpLimits& limits, SshSftpValues& values) {
+    if (limits.read_only) {
+        if (!values.read_only) {
+            return "read_only";
+        }
+        values.read_only = 1;
+    }
+    if (!limits.root_dir.empty()) {
+        std::string server_root;
+        // a root directory that does not exist allows nothing
+        if (!ssh_get_real_directory(limits.root_dir, server_root)) {
+            return "root_dir";
+        }
+        if (!values.has_root_dir) {
+            values.has_root_dir = true;
+            values.root_dir = server_root;
+        } else {
+            std::string root;
+            if (!ssh_get_real_directory(values.root_dir, root) || !ssh_path_is_within(server_root, root)) {
+                return "root_dir";
+            }
+            values.root_dir = root;
+        }
+    }
+    return nullptr;
+}
+
+int ssh_sftp_refuse_limit(const char* source, const char* limit, const std::string& session_id,
+        const std::string& username, QoreObject* logger, ExceptionSink* xsink) {
+    ssh_log_message(logger, QORE_LOG_LEVEL_WARN, "SshServer SFTP session refused session_id="
+        + ssh_log_value(session_id, SSH_LOG_NAME_BYTES) + " username=" + ssh_log_value(username, SSH_LOG_NAME_BYTES)
+        + " limit=" + limit);
+    xsink->raiseException("SSH-SFTP-LIMIT-ERROR", "the %s is not within the \"%s\" limit of the server for SFTP "
+        "sessions", source, limit);
+    return -1;
 }
 
 static void ssh_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

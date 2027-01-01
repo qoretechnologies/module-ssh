@@ -1,0 +1,589 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 - 2027 Qore Technologies, s.r.o.
+
+%requires qore >= 3.0
+%prepend-module-path "${SCRIPT_DIR}/../qlib"
+%append-module-path "${SCRIPT_DIR}"
+%requires FsUtil
+%requires QUnit
+%requires Logger
+%requires ssh
+%requires SftpServerDataProvider
+%requires TestLoggerInterface
+
+%allow-weak-references
+%exec-class SftpServerLimitsTest
+
+#! The root directory and the read-only setting of the server apply to every SFTP session
+class SftpServerLimitsTest inherits QUnit::Test {
+    private {
+        #! the directory of the test
+        TmpDir tmp;
+        #! the root directory of the server, without links
+        string root;
+    }
+
+    constructor() : Test("SftpServerLimitsTest", "1.0", \ARGV) {
+        addTestCase("an empty root directory in the configuration", \testEmptyRoot());
+        addTestCase("configuration values with a zero byte", \testZeroByte());
+        addTestCase("login decisions", \testLogin());
+        addTestCase("a later decision", \testLaterDecision());
+        addTestCase("a root directory of the server that does not exist", \testNoServerRoot());
+        addTestCase("values of an SFTP session", \testSession());
+        addTestCase("values of the factory callback", \testFactory());
+        addTestCase("a backend without local files", \testBackend());
+        addTestCase("a login that is refused", \testRefusedLogin());
+        addTestCase("a directory that changes after the login", \testChangedDirectory());
+        addTestCase("paths that lead out of the root directory", \testStat());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir();
+        root = realpath(tmp.path) + "/data";
+        foreach string dir in (("data", "data/alice", "data2", "link-target")) {
+            mkdir(tmp.path + "/" + dir);
+        }
+        # links inside the root directory and to it
+        symlink(root + "/alice", root + "/inside");
+        symlink(tmp.path + "/data2", root + "/outside");
+        symlink(root, tmp.path + "/server");
+    }
+
+    testEmptyRoot() {
+        code create = SftpPeer sub (hash<auto> sftp_config) { return new SftpPeer(tmp.path, sftp_config); };
+        assertThrows("SSHSERVER-CONFIG-ERROR", create, ({"root_dir": ""},));
+        assertThrows("SSHSERVER-CONFIG-ERROR", create, ({"root_dir": "", "read_only": True},));
+        # a key without a value is no setting
+        SftpPeer peer = create({"root_dir": NOTHING});
+        peer.close();
+    }
+
+    testZeroByte() {
+        hash<SshListenerConfig> listener = <SshListenerConfig>{
+            "name": "main",
+            "bind_address": "127.0.0.1",
+            "port": 0,
+            "host_keys": (get_script_dir() + "/data/ssh_host_ed25519_key",),
+        };
+        code create = sub (hash<auto> server, hash<auto> changes) {
+            hash<auto> l = listener;
+            l += changes;
+            hash<auto> config = {"name": "limits", "listeners": (cast<hash<SshListenerConfig>>(l),)} + server;
+            SshServer created(cast<hash<SshServerConfig>>(config));
+            assertFalse(created.running());
+        };
+        create({}, {});
+        create({"sftp_config": {"root_dir": root, "atomic_publish_policy": {"temporary_suffix": ".tmp"}}}, {});
+        foreach hash<auto> server in ((
+            {"name": "limits\0"},
+            {"sftp_config": {"root_dir": root + "\0"}},
+            {"sftp_config": {"root_dir": root + "\0/alice"}},
+            {"sftp_config": {"root_dir": "\0"}},
+            {"sftp_config": {"atomic_publish_policy": {"temporary_suffix": ".tmp\0"}}},
+        )) {
+            assertThrows("SSHSERVER-CONFIG-ERROR", "must not have a zero byte", create, (server, {}),
+                sprintf("%y", server));
+        }
+        foreach hash<auto> changes in ((
+            {"name": "main\0"},
+            {"bind_address": "127.0.0.1\0"},
+            {"host_keys": (listener.host_keys[0] + "\0",)},
+            {"banner": "a\0"},
+            {"auth_banner": "a\0"},
+            {"allowed_ciphers": "aes256-ctr\0"},
+            {"allowed_kex": "curve25519-sha256\0"},
+            {"allowed_macs": "hmac-sha2-256\0"},
+            {"allowed_hostkey_algorithms": "ssh-ed25519\0"},
+        )) {
+            assertThrows("SSHLISTENER-CONFIG-ERROR", "must not have a zero byte", create, ({}, changes),
+                sprintf("%y", changes));
+        }
+        assertThrows("SSHLISTENER-CONFIG-ERROR", "unsupported enabled auth method", create,
+            ({}, {"enabled_auth_methods": ("none\0",)}));
+
+        # the values of a login
+        SftpPeer peer(tmp.path, {"root_dir": root});
+        on_exit peer.close();
+        SshSession session = peer.accept();
+        assertThrows("SSH-SFTP-LIMIT-ERROR", "must not have a zero byte", sub () {
+            decide(session, "alice", {"mode": "enabled", "root_dir": root + "\0"});
+        });
+        assertFalse(session.getInfo().authenticated);
+
+        # the paths of a transfer request
+        hash<SftpSessionInfo> info = <SftpSessionInfo>{"principal": "alice", "root_dir": root};
+        SftpSession sftp(info);
+        foreach hash<auto> paths in ((
+            {"path": "/file\0"},
+            {"path": "/file", "target_path": "/new\0"},
+            {"path": "/file", "temporary_path": "/tmp\0"},
+        )) {
+            hash<auto> request = {"session_info": info, "operation": "upload", "size": 1} + paths;
+            hash<SftpTransferDecision> decision = peer.server.evaluateSftpTransferRequest(sftp,
+                cast<hash<SftpTransferRequest>>(request));
+            assertFalse(decision.allowed, sprintf("%y", paths));
+            assertNothing(decision.transfer_info.final_path, sprintf("%y", paths));
+        }
+        foreach bool read_only in ((False, True)) {
+            info.read_only = read_only;
+            foreach string operation in (("upload\0", "delete\0 or not", "\0")) {
+                hash<SftpTransferRequest> request = <SftpTransferRequest>{
+                    "session_info": info, "operation": operation, "path": "/file",
+                };
+                assertThrows("SSHSERVER-SFTP-ERROR", "\"operation\" .* must not have a zero byte",
+                    \peer.server.evaluateSftpTransferRequest(), (sftp, request), sprintf("%y", operation));
+            }
+        }
+    }
+
+    testLogin() {
+        # the values of the login, and the limit that they exceed
+        list<hash<auto>> rows = (
+            {"policy": {"mode": "enabled"}},
+            {"policy": {"mode": "enabled", "root_dir": NOTHING, "read_only": NOTHING}},
+            {"policy": {"mode": "enabled", "read_only": True}},
+            {"policy": {"mode": "read-only"}},
+            {"policy": {"mode": "read-only", "read_only": False}},
+            {"policy": {"mode": "enabled", "read_only": False}, "limit": "read_only"},
+            {"policy": {"mode": "enabled", "root_dir": root}},
+            {"policy": {"mode": "enabled", "root_dir": root + "/"}},
+            {"policy": {"mode": "enabled", "root_dir": root + "/alice"}},
+            {"policy": {"mode": "enabled", "root_dir": root + "/alice/.."}},
+            {"policy": {"mode": "enabled", "root_dir": root + "/inside"}},
+            {"policy": {"mode": "enabled", "root_dir": tmp.path + "/server/alice"}},
+            {"policy": {"mode": "enabled", "root_dir": root + "/.."}, "limit": "root_dir"},
+            {"policy": {"mode": "enabled", "root_dir": root + "2"}, "limit": "root_dir"},
+            {"policy": {"mode": "enabled", "root_dir": root + "/outside"}, "limit": "root_dir"},
+            {"policy": {"mode": "enabled", "root_dir": root + "/missing"}, "limit": "root_dir"},
+            {"policy": {"mode": "enabled", "root_dir": ""}, "limit": "root_dir"},
+            {"policy": {"mode": "enabled", "root_dir": "/"}, "limit": "root_dir"},
+            # a login without SFTP has no values
+            {"policy": {"mode": "disabled", "root_dir": "/", "read_only": False}},
+            {"policy": NOTHING},
+        );
+        # the root directory of the server is a link in one of the runs
+        foreach string server_root in ((root, root + "/", tmp.path + "/server")) {
+            SftpPeer peer(tmp.path, {"root_dir": server_root, "read_only": True});
+            on_exit peer.close();
+            SshSession session = peer.accept();
+            foreach hash<auto> row in (rows) {
+                string label = sprintf("%y", row.policy);
+                if (row.limit) {
+                    hash<ExceptionInfo> ex = getRefusal(sub () { decide(session, "alice", row.policy); });
+                    assertEq(sprintf("the login decision is not within the \"%s\" limit of the server for SFTP sessions",
+                        row.limit), ex.desc, label);
+                } else {
+                    decide(session, "alice", row.policy);
+                    assertEq(row.policy, session.getInfo().sftp_policy, label);
+                }
+            }
+        }
+
+        # one warning for each refusal, in one line, without the directory
+        SftpPeer peer(tmp.path, {"root_dir": root});
+        on_exit peer.close();
+        SshSession session = peer.accept();
+        string id = session.getInfo().session_id;
+        getRefusal(sub () { decide(session, "a\nb", {"mode": "enabled", "root_dir": root + "2"}); });
+        list<string> messages = peer.getWarnings();
+        assertEq((sprintf("SshServer SFTP session refused session_id=%s username=a\\nb limit=root_dir", id),), messages);
+        # the server has no read-only setting: the login can ask for writing
+        decide(session, "alice", {"mode": "enabled", "root_dir": root, "read_only": False});
+        assertEq(1, peer.getWarnings().size());
+        # a weak reference to the values counts as the values
+        hash<auto> policy = {"mode": "enabled", "root_dir": root + "2"};
+        hash<SshAuthDecision> decision = <SshAuthDecision>{"accepted": True, "principal": "alice"};
+        decision.sftp_policy := policy;
+        getRefusal(sub () { session.applyAuthDecision(getContext("alice"), decision); });
+        # a login that is not accepted has no values
+        session.applyAuthDecision(getContext("alice"), <SshAuthDecision>{
+            "accepted": False,
+            "sftp_policy": {"mode": "enabled", "root_dir": "/"},
+        });
+        assertFalse(session.getInfo().authenticated);
+    }
+
+    testLaterDecision() {
+        SftpPeer peer(tmp.path, {"read_only": True});
+        on_exit peer.close();
+        SshSession session = peer.accept();
+        decide(session, "alice", {"mode": "enabled"});
+        getRefusal(sub () { decide(session, "bob", {"mode": "enabled", "read_only": False}); });
+        # the session is as it was
+        hash<SshSessionInfo> info = session.getInfo();
+        assertTrue(info.authenticated);
+        assertEq("alice", info.username);
+        assertEq({"mode": "enabled"}, info.sftp_policy);
+        decide(session, "bob", {"mode": "read-only"});
+        assertEq("bob", session.getInfo().username);
+    }
+
+    testNoServerRoot() {
+        SftpPeer peer(tmp.path, {"root_dir": root + "/missing"});
+        on_exit peer.close();
+        SshSession session = peer.accept();
+        getRefusal(sub () { decide(session, "alice", {"mode": "enabled"}); });
+        getRefusal(sub () { decide(session, "alice", {"mode": "enabled", "root_dir": root}); });
+        # a login without SFTP needs no directory
+        decide(session, "alice", {"mode": "disabled"});
+        assertTrue(session.getInfo().authenticated);
+    }
+
+    testSession() {
+        # values of the server, of the login and of the session
+        foreach hash<auto> row in ((
+            {"config": {"root_dir": root, "read_only": True}, "policy": {"mode": "enabled"},
+                "root_dir": root, "read_only": True},
+            {"config": {"root_dir": tmp.path + "/server"}, "policy": {"mode": "enabled"},
+                "root_dir": root, "read_only": False},
+            {"config": {"root_dir": root}, "policy": {"mode": "read-only", "root_dir": root + "/inside/"},
+                "root_dir": root + "/alice", "read_only": True},
+            # a server without values: the values of the login, as they are
+            {"config": NOTHING, "policy": {"mode": "enabled", "root_dir": "/virtual/", "read_only": False},
+                "root_dir": "/virtual/", "read_only": False},
+            {"config": NOTHING, "policy": {"mode": "enabled"}, "root_dir": NOTHING, "read_only": False},
+            {"config": NOTHING, "policy": {"mode": "enabled", "root_dir": ""}, "root_dir": "", "read_only": False},
+        )) {
+            SftpPeer peer(tmp.path, row.config, row.policy);
+            on_exit peer.close();
+            hash<SftpSessionInfo> info = peer.open().getInfo();
+            assertEq(row.root_dir, info.root_dir);
+            assertEq(row.read_only, info.read_only);
+        }
+    }
+
+    testFactory() {
+        hash<auto> config = {"root_dir": root, "read_only": True};
+        hash<auto> policy = {"mode": "enabled", "root_dir": root + "/alice"};
+        foreach hash<auto> row in ((
+            # nothing given: the values of the login
+            {"result": {}, "root_dir": root + "/alice"},
+            {"result": {"root_dir": NOTHING, "read_only": NOTHING}, "root_dir": root + "/alice"},
+            # the callback can choose another directory of the server
+            {"result": {"root_dir": root + "/", "read_only": True}, "root_dir": root},
+            {"result": {"root_dir": root + "2"}, "limit": "root_dir"},
+            {"result": {"root_dir": root + "/outside"}, "limit": "root_dir"},
+            {"result": {"root_dir": ""}, "limit": "root_dir"},
+            {"result": {"read_only": False}, "limit": "read_only"},
+        )) {
+            SftpPeer peer(tmp.path, config, policy, row.result);
+            on_exit peer.close();
+            if (row.limit) {
+                hash<ExceptionInfo> ex = getRefusal(sub () { peer.open(); });
+                assertEq(sprintf("the result of the factory callback is not within the \"%s\" limit of the server for "
+                    "SFTP sessions", row.limit), ex.desc);
+                assertEq(1, peer.getWarnings().size());
+            } else {
+                hash<SftpSessionInfo> info = peer.open().getInfo();
+                assertEq(row.root_dir, info.root_dir);
+                assertTrue(info.read_only);
+            }
+        }
+
+        # without a limit of the server, the callback can change both values; a key without a value changes nothing
+        foreach hash<auto> row in ((
+            {"result": {"read_only": False, "root_dir": "/virtual"}, "read_only": False, "root_dir": "/virtual"},
+            {"result": {"root_dir": ""}, "read_only": True, "root_dir": ""},
+            {"result": {"read_only": NOTHING}, "read_only": True, "root_dir": root + "/alice"},
+        )) {
+            SftpPeer peer(tmp.path, NOTHING, policy + {"mode": "read-only"}, row.result);
+            on_exit peer.close();
+            hash<SftpSessionInfo> info = peer.open().getInfo();
+            assertEq(row.read_only, info.read_only);
+            assertEq(row.root_dir, info.root_dir);
+        }
+    }
+
+    testBackend() {
+        # no root directory: the read-only setting of the server still applies
+        foreach bool read_only in ((True, False)) {
+            SftpServerDataProvider::VirtualSftpFilesystem vfs();
+            vfs.addTextFile("/data/readme.txt", "read me\n");
+            SftpPeer peer(tmp.path, {"read_only": read_only}, {"mode": "enabled"}, {"backend": vfs},
+                "-mkdir /data/new\nls /data\n");
+            on_exit peer.close();
+            SftpSession sftp = peer.open();
+            assertEq(NOTHING, sftp.getInfo().root_dir);
+            assertEq(0, peer.serve(sftp));
+            assertEq(!read_only, vfs.exists("/data/new"));
+            assertTrue(vfs.exists("/data/readme.txt"));
+        }
+    }
+
+    testRefusedLogin() {
+        SftpPeer peer(tmp.path, {"read_only": True}, {"mode": "enabled", "read_only": False});
+        on_exit peer.close();
+        getRefusal(sub () { peer.open(); });
+        assertFalse(peer.session.getInfo().authenticated);
+        # the client has got its answer and ends by itself
+        assertEq(0, peer.waitForEnd(15s));
+        assertRegex("Permission denied", peer.getErrors());
+    }
+
+    testChangedDirectory() {
+        string dir = root + "/changed";
+        mkdir(dir);
+        on_exit unlink(dir);
+        SftpPeer peer(tmp.path, {"root_dir": root}, {"mode": "enabled", "root_dir": dir});
+        on_exit peer.close();
+        peer.login();
+        rmdir(dir);
+        symlink(tmp.path + "/data2", dir);
+        getRefusal(sub () { peer.dispatch(); });
+
+        # the directory changes after the start of the SFTP session: it can be used before, and not afterwards
+        unlink(dir);
+        mkdir(dir);
+        SftpPeer other(tmp.path, {"root_dir": root}, {"mode": "enabled", "root_dir": dir}, NOTHING, "cd /\n");
+        on_exit other.close();
+        SftpSession sftp = other.open();
+        string source = tmp.path + "/source";
+        code publish = sub () {
+            File f();
+            f.open(source, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("data");
+            f.close();
+            sftp.applyTransferInfo(<SftpTransferInfo>{
+                "operation": "upload",
+                "path": "/file",
+                "final_path": dir + "/file",
+                "atomic_publish": False,
+                "completed": False,
+            });
+            sftp.publishLocalFile(source);
+        };
+        publish();
+        assertTrue(is_file(dir + "/file"));
+        unlink(dir + "/file");
+        rmdir(dir);
+        symlink(tmp.path + "/data2", dir);
+        assertThrows("SFTPSESSION-FILESYSTEM-ERROR", publish);
+        assertFalse(is_file(tmp.path + "/data2/file"));
+        assertNeq(0, other.serve(sftp));
+        assertRegex("No such file", other.getErrors());
+
+        # a directory that is removed is not made again
+        unlink(dir);
+        assertThrows("SFTPSESSION-FILESYSTEM-ERROR", publish);
+        assertFalse(is_dir(dir));
+    }
+
+    testStat() {
+        string out = root + "/out";
+        on_exit unlink(out);
+        # the client gets one answer for a link to a file outside and for a file that does not exist
+        list<string> answers;
+        list<list<string>> codes;
+        foreach string target in ((tmp.path + "/data2", tmp.path + "/missing")) {
+            unlink(out);
+            symlink(target, out);
+            SftpPeer peer(tmp.path, {"root_dir": root}, {"mode": "enabled"}, NOTHING, "cd /out\n");
+            on_exit peer.close();
+            assertNeq(0, peer.serve(peer.open()));
+            answers += peer.getErrors();
+            push codes, peer.getStatusCodes();
+        }
+        # the last answer is SSH_FX_NO_SUCH_FILE
+        assertEq("2", codes[0].last());
+        assertEq(codes[1], codes[0]);
+        assertEq(answers[1], answers[0]);
+        assertRegex("No such file", answers[0]);
+
+        # a directory below the root directory, also with the root directory of the system
+        foreach hash<auto> row in ((
+            {"root_dir": root, "path": "/alice"},
+            {"root_dir": "/", "path": root + "/alice"},
+        )) {
+            SftpPeer peer(tmp.path, {"root_dir": row.root_dir}, {"mode": "enabled"}, NOTHING,
+                sprintf("cd %s\n", row.path));
+            on_exit peer.close();
+            assertEq(0, peer.serve(peer.open()), row.root_dir);
+        }
+    }
+
+    #! runs the code and returns the refusal that it raises
+    private hash<ExceptionInfo> getRefusal(code f) {
+        try {
+            f();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SSH-SFTP-LIMIT-ERROR", ex.err);
+            # the directories are not in the text
+            assertEq(-1, ex.desc.find(tmp.path));
+            return ex;
+        }
+        fail("the values are within the limits");
+        return <ExceptionInfo>{};
+    }
+
+    private static decide(SshSession session, string username, *hash<auto> policy) {
+        session.applyAuthDecision(getContext(username), <SshAuthDecision>{
+            "accepted": True,
+            "principal": username,
+            "sftp_policy": policy,
+        });
+    }
+
+    private static hash<SshAuthContextInfo> getContext(string username) {
+        return <SshAuthContextInfo>{
+            "session_id": "s-1",
+            "server_name": "limits",
+            "listener_name": "main",
+            "remote_address": "127.0.0.1",
+            "remote_port": 22,
+            "username": username,
+            "auth_method": "none",
+        };
+    }
+}
+
+#! A server on the loopback address with one client
+class SftpPeer {
+    public {
+        SshServer server;
+        *SshSession session;
+    }
+
+    private {
+        RecordingLoggerInterface logger();
+        string error_file;
+        string batch_file;
+        int client_rc = -1;
+        Counter client();
+        *SftpSession sftp;
+    }
+
+    constructor(string dir, *hash<auto> sftp_config, *hash<auto> policy, *hash<auto> factory_result,
+            string commands = "") {
+        string base = sprintf("%s/%s", dir, get_random_string(12));
+        error_file = base + ".err";
+        batch_file = base + ".batch";
+        File f();
+        f.open(batch_file, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(commands + "quit\n");
+        f.close();
+
+        hash<SshServerConfig> config = <SshServerConfig>{
+            "name": "limits",
+            "listeners": (
+                <SshListenerConfig>{
+                    "name": "main",
+                    "bind_address": "127.0.0.1",
+                    "port": 0,
+                    "host_keys": (get_script_dir() + "/data/ssh_host_ed25519_key",),
+                    "enabled_auth_methods": ("none",),
+                    "allow_command_service": False,
+                    "allow_sftp_service": True,
+                },
+            ),
+            "logger": logger,
+            "sftp_config": sftp_config,
+            "auth_callback": hash<SshAuthDecision> sub (hash<SshAuthContextInfo> ctx) {
+                return <SshAuthDecision>{
+                    "accepted": True,
+                    "principal": ctx.username,
+                    "command_policy": {"mode": "subsystem-only", "allowed_subsystems": ("sftp",)},
+                    "sftp_policy": policy,
+                };
+            },
+            "sftp_factory_callback": *hash<auto> sub (hash<SftpSessionInfo> info) {
+                return factory_result;
+            },
+        };
+        server = new SshServer(config);
+    }
+
+    #! starts the server and the client, and returns the session before the login
+    SshSession accept() {
+        server.start();
+        int port = server.getStatus().listeners[0].bound_port;
+        client.inc();
+        background startClient(port);
+        *SshSession accepted = server.acceptSession(15000);
+        if (!accepted) {
+            throw "TEST-ERROR", "the client did not connect";
+        }
+        session = accepted;
+        return accepted;
+    }
+
+    login() {
+        accept();
+        server.authenticateSession(session, 15000);
+    }
+
+    SftpSession dispatch() {
+        sftp = server.dispatchSftpSession(session, 15000);
+        if (!sftp) {
+            throw "TEST-ERROR", "the client did not start SFTP";
+        }
+        return sftp;
+    }
+
+    SftpSession open() {
+        login();
+        return dispatch();
+    }
+
+    #! serves the client until it ends, and returns its exit code
+    int serve(SftpSession channel) {
+        while (channel.processNextRequest(15000)) {
+        }
+        channel.close();
+        return waitForClient();
+    }
+
+    #! waits until the client ends by itself
+    int waitForEnd(timeout t) {
+        return client.waitForZero(t);
+    }
+
+    int waitForClient() {
+        session.disconnect();
+        client.waitForZero();
+        return client_rc;
+    }
+
+    #! returns what the client wrote to its error output
+    /** Without the notice about the end of the connection: the client writes it only if it sees the end of the
+        connection before it ends by itself
+    */
+    string getErrors() {
+        string rv = ReadOnlyFile::readTextFile(error_file);
+        rv =~ s/(^|\n)Connection to 127\.0\.0\.1 closed by remote host\.\r\n/$1/;
+        return rv;
+    }
+
+    #! returns the codes of the status answers of the server
+    list<string> getStatusCodes() {
+        return cast<list<string>>(map ($1.message =~ x/ code=([0-9]+)$/)[0], logger.events,
+            $1.message.startsWith("SftpSession sent status ")) ?? ();
+    }
+
+    #! returns the warnings of the server, without the one for the access mode of the host key file of the tests
+    list<string> getWarnings() {
+        return cast<list<string>>(map $1.message, logger.events,
+            $1.level == "warn" && !$1.message.startsWith("host key file ")) ?? ();
+    }
+
+    close() {
+        if (sftp) {
+            sftp.close();
+        }
+        if (session) {
+            session.disconnect();
+        }
+        server.stop();
+        # the client ends with its connection
+        client.waitForZero();
+    }
+
+    private startClient(int port) {
+        on_exit client.dec();
+        client_rc = system(sprintf("/usr/bin/sftp -b %s -o BatchMode=yes -o PreferredAuthentications=none"
+            " -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5"
+            " -F /dev/null -P %d nobody@127.0.0.1 >/dev/null 2>%s", batch_file, port, error_file));
+    }
+}

@@ -164,7 +164,7 @@ public namespace SftpServerDataProvider {
             string normalized = normalizePath(path, "addDirectory");
             ensureParentDirectories(normalized);
             ensureDirectoryExists(normalized, metadata);
-            logDetail("virtual directory added: %s", normalized);
+            logDetail("virtual directory added: %s", logPath(normalized));
         }
 
         nothing addFile(string path, binary data, *hash<auto> metadata) {
@@ -174,7 +174,7 @@ public namespace SftpServerDataProvider {
             ensureParentDirectories(normalized);
             enforceCapacity(normalized, data.size());
             files{normalized} = makeFileEntry(data, metadata);
-            logDetail("virtual file added: %s (%d bytes)", normalized, data.size());
+            logDetail("virtual file added: %s (%d bytes)", logPath(normalized), data.size());
         }
 
         nothing addTextFile(string path, string data, *hash<auto> metadata) {
@@ -185,7 +185,7 @@ public namespace SftpServerDataProvider {
             binary b = binary(data);
             enforceCapacity(normalized, b.size());
             files{normalized} = makeFileEntry(b, metadata);
-            logDetail("virtual file added: %s (%d bytes)", normalized, b.size());
+            logDetail("virtual file added: %s (%d bytes)", logPath(normalized), b.size());
         }
 
         bool exists(string path) {
@@ -376,7 +376,7 @@ public namespace SftpServerDataProvider {
             *hash<auto> metadata = req.metadata;
             enforceCapacity(path, data.size());
             files{path} = makeFileEntry(data, metadata);
-            logDetail("virtual file written: %s (%d bytes)", path, data.size());
+            logDetail("virtual file written: %s (%d bytes)", logPath(path), data.size());
             persistIfNeeded();
             return <Qore::Ssh::SftpOperationResult>{
                 "path": path,
@@ -391,13 +391,13 @@ public namespace SftpServerDataProvider {
             string path = getRequestPath(req, "removePath");
             if (files{path}) {
                 delete files{path};
-                logDetail("virtual file removed: %s", path);
+                logDetail("virtual file removed: %s", logPath(path));
                 persistIfNeeded();
                 return <Qore::Ssh::SftpOperationResult>{"path": path, "exists": True, "completed": True};
             }
             if (symlinks{path}) {
                 delete symlinks{path};
-                logDetail("virtual symlink removed: %s", path);
+                logDetail("virtual symlink removed: %s", logPath(path));
                 persistIfNeeded();
                 return <Qore::Ssh::SftpOperationResult>{"path": path, "exists": True, "completed": True};
             }
@@ -418,7 +418,7 @@ public namespace SftpServerDataProvider {
             if (*hash<auto> link = symlinks{path}) {
                 symlinks{target_path} = link;
                 delete symlinks{path};
-                logDetail("virtual symlink renamed: %s -> %s", path, target_path);
+                logDetail("virtual symlink renamed: %s -> %s", logPath(path), logPath(target_path));
                 persistIfNeeded();
                 return <Qore::Ssh::SftpOperationResult>{"path": target_path, "exists": True, "completed": True};
             }
@@ -426,7 +426,7 @@ public namespace SftpServerDataProvider {
             if (*hash<auto> file = files{path}) {
                 files{target_path} = file;
                 delete files{path};
-                logDetail("virtual file renamed: %s -> %s", path, target_path);
+                logDetail("virtual file renamed: %s -> %s", logPath(path), logPath(target_path));
                 persistIfNeeded();
                 return <Qore::Ssh::SftpOperationResult>{"path": target_path, "exists": True, "completed": True};
             }
@@ -488,7 +488,7 @@ public namespace SftpServerDataProvider {
                 symlinks{link_path} = moved_symlinks{link_path};
             }
 
-            logDetail("virtual directory renamed: %s -> %s", path, target_path);
+            logDetail("virtual directory renamed: %s -> %s", logPath(path), logPath(target_path));
             persistIfNeeded();
             return <Qore::Ssh::SftpOperationResult>{"path": target_path, "exists": True, "completed": True};
         }
@@ -499,7 +499,7 @@ public namespace SftpServerDataProvider {
             string path = getRequestPath(req, "mkdir");
             ensureParentDirectories(path);
             ensureDirectoryExists(path, req.metadata);
-            logDetail("virtual directory created: %s", path);
+            logDetail("virtual directory created: %s", logPath(path));
             persistIfNeeded();
             return <Qore::Ssh::SftpOperationResult>{"path": path, "exists": True, "completed": True};
         }
@@ -518,7 +518,7 @@ public namespace SftpServerDataProvider {
                 throw "VIRTUAL-SFTP-FS-ERROR", sprintf("virtual directory %y is not empty", path);
             }
             delete directories{path};
-            logDetail("virtual directory removed: %s", path);
+            logDetail("virtual directory removed: %s", logPath(path));
             persistIfNeeded();
             return <Qore::Ssh::SftpOperationResult>{"path": path, "exists": True, "completed": True};
         }
@@ -558,7 +558,7 @@ public namespace SftpServerDataProvider {
             string normalized_target = normalizePath(target_path, "addSymlink");
             ensureParentDirectories(normalized);
             symlinks{normalized} = makeSymlinkEntry(normalized_target);
-            logDetail("virtual symlink added: %s -> %s", normalized, normalized_target);
+            logDetail("virtual symlink added: %s -> %s", logPath(normalized), logPath(normalized_target));
         }
 
         hash<Qore::Ssh::SftpOperationResult> symlink(hash<Qore::Ssh::SftpSymlinkRequest> req) {
@@ -579,7 +579,7 @@ public namespace SftpServerDataProvider {
             }
             ensureParentDirectories(link_path);
             symlinks{link_path} = makeSymlinkEntry(target_path);
-            logDetail("virtual symlink created: %s -> %s", link_path, target_path);
+            logDetail("virtual symlink created: %s -> %s", logPath(link_path), logPath(target_path));
             persistIfNeeded();
             return <Qore::Ssh::SftpOperationResult>{"path": link_path, "exists": True, "completed": True};
         }
@@ -632,7 +632,7 @@ public namespace SftpServerDataProvider {
                 symlinks{path} = entry;
             }
 
-            logDetail("virtual setstat: %s (flags=%d)", path, req.attr_flags ?? 0);
+            logDetail("virtual setstat: %s (flags=%d)", logPath(path), req.attr_flags ?? 0);
             return <Qore::Ssh::SftpOperationResult>{"path": path, "exists": True, "completed": True};
         }
 
@@ -651,7 +651,7 @@ public namespace SftpServerDataProvider {
             ensureParentDirectories(path);
             enforceCapacity(path, data.size());
             files{path} = makeFileEntry(data, req.metadata);
-            logDetail("virtual file added: %s (%d bytes)", path, data.size());
+            logDetail("virtual file added: %s (%d bytes)", logPath(path), data.size());
             persistIfNeeded();
             return {
                 "path": path,
@@ -835,6 +835,11 @@ public namespace SftpServerDataProvider {
 
         private int getUnixTime() {
             return clock_getseconds();
+        }
+
+        #! Returns a path for a log message
+        private static string logPath(string path) {
+            return Qore::Ssh::SshServer::formatLogValue(path, 1024);
         }
 
         private nothing logDetail(string fmt, ...) {
@@ -1244,7 +1249,7 @@ public namespace SftpServerDataProvider {
             ensureParentDirectories(destination);
             files{destination} = files{path};
             delete files{path};
-            logInfo("virtual file archived: %s -> %s", path, destination);
+            logInfo("virtual file archived: %s -> %s", logPath(path), logPath(destination));
         }
 
         private nothing claimFile(string path, *string target_path) {
@@ -1252,12 +1257,12 @@ public namespace SftpServerDataProvider {
                 ensureParentDirectories(target_path);
                 files{target_path} = files{path};
                 delete files{path};
-                logInfo("virtual file claimed: %s -> %s", path, target_path);
+                logInfo("virtual file claimed: %s -> %s", logPath(path), logPath(target_path));
                 return;
             }
             files{path}.metadata.claimed = True;
             files{path}.metadata.claimed_at = getUnixTime();
-            logInfo("virtual file claimed: %s", path);
+            logInfo("virtual file claimed: %s", logPath(path));
         }
     }
 }

@@ -435,13 +435,26 @@ DLLLOCAL extern qore_classid_t CID_SSHCOMMANDSESSION;
 DLLLOCAL extern QoreClass* QC_SSHCOMMANDSESSION;
 DLLLOCAL extern qore_classid_t CID_SFTPSESSION;
 DLLLOCAL extern QoreClass* QC_SFTPSESSION;
+//! the limits that a server sets for every SFTP session (\c sftp_config of SshServerConfig)
+struct SshSftpLimits {
+    //! the root directory of the server; empty: no limit
+    std::string root_dir;
+    //! no session may write
+    bool read_only = false;
+
+    //! returns true if there is a limit
+    bool active() const {
+        return read_only || !root_dir.empty();
+    }
+};
+
 //! creates an SshSession for an accepted libssh session
 /** takes ownership of the arguments except \a logger, which is borrowed (the object takes its own reference)
 */
 DLLLOCAL QoreObject* ssh_new_session_object(QoreProgram* pgm, QoreHashNode* info, QoreHashNode* auth_info,
     const QoreObject* logger, ssh_session session, std::shared_ptr<std::atomic<int64>> active_session_counter,
     int enabled_auth_methods_mask, int64 keepalive_interval_seconds, int64 idle_timeout_seconds,
-    ExceptionSink* xsink);
+    const SshSftpLimits& limits, ExceptionSink* xsink);
 //! creates an SshCommandSession for an accepted channel of the given session
 /** takes ownership of the arguments except \a logger, which is borrowed (the object takes its own reference)
 */
@@ -452,7 +465,7 @@ DLLLOCAL QoreObject* ssh_new_command_session_object(QoreProgram* pgm, QoreHashNo
 */
 DLLLOCAL QoreObject* ssh_new_sftp_session_object(QoreProgram* pgm, QoreHashNode* info, QoreHashNode* transfer_info,
     const QoreObject* logger, QoreObject* backend, std::shared_ptr<SshSessionHandle> session, ssh_channel channel,
-    ExceptionSink* xsink);
+    const SshSftpLimits& limits, ExceptionSink* xsink);
 DLLLOCAL QoreHashNode* ssh_session_get_info(const QoreObject* session_obj, ExceptionSink* xsink);
 DLLLOCAL QoreObject* ssh_session_wait_auth_context(const QoreObject* session_obj, QoreProgram* pgm, int timeout_ms,
     ExceptionSink* xsink);
@@ -461,6 +474,11 @@ DLLLOCAL QoreObject* ssh_session_wait_command_session(const QoreObject* session_
 DLLLOCAL QoreObject* ssh_session_wait_sftp_session(const QoreObject* session_obj, QoreProgram* pgm, int timeout_ms,
     ExceptionSink* xsink);
 DLLLOCAL int ssh_session_set_logger(const QoreObject* session_obj, const QoreObject* logger, ExceptionSink* xsink);
+//! Checks an accepted login decision against the limits of the server for SFTP sessions
+/** @return 0 for OK, -1 if an exception was raised
+*/
+DLLLOCAL int ssh_session_check_sftp_limits(const QoreObject* session_obj, const QoreHashNode* auth_context_info,
+    const QoreHashNode* decision, ExceptionSink* xsink);
 DLLLOCAL int ssh_session_apply_auth_decision(const QoreObject* session_obj, const QoreHashNode* auth_context_info,
     const QoreHashNode* decision, ExceptionSink* xsink);
 DLLLOCAL QoreHashNode* ssh_auth_context_get_info(const QoreObject* auth_obj, ExceptionSink* xsink);
@@ -481,6 +499,55 @@ DLLLOCAL int ssh_sftp_session_apply_factory_result(const QoreObject* sftp_obj, c
 DLLLOCAL int ssh_sftp_session_apply_transfer_info(const QoreObject* sftp_obj, const QoreHashNode* transfer_info,
     ExceptionSink* xsink);
 DLLLOCAL int ssh_sftp_session_clear_transfer_info(const QoreObject* sftp_obj, ExceptionSink* xsink);
+//! the longest name from a client in a log message, in bytes
+#define SSH_LOG_NAME_BYTES 256
+//! the longest path, command or error text from a client in a log message, in bytes
+#define SSH_LOG_TEXT_BYTES 1024
+//! Returns a value from a client for a log message; see SshServer::formatLogValue()
+DLLLOCAL std::string ssh_log_value(const std::string& value, size_t max_bytes = SSH_LOG_TEXT_BYTES);
+//! Returns a value with all of its bytes for a log message
+DLLLOCAL std::string ssh_log_value(const QoreString& value, size_t max_bytes = SSH_LOG_TEXT_BYTES);
+//! A C string ends at the first zero byte of a value: give the string itself
+std::string ssh_log_value(const char* value, size_t max_bytes = SSH_LOG_TEXT_BYTES) = delete;
+//! the values that a login decision or a factory result gives for an SFTP session
+struct SshSftpValues {
+    //! true if a root directory is given
+    bool has_root_dir = false;
+    //! the root directory
+    std::string root_dir;
+    //! -1: not given, 0: writing is asked for, 1: read-only
+    int read_only = -1;
+};
+
+//! Gets the values of a login decision or a factory result; a key without a value is not given
+/** @return 0 for OK, -1 if an exception was raised
+*/
+DLLLOCAL int ssh_sftp_get_values(const QoreHashNode* h, SshSftpValues& values, ExceptionSink* xsink);
+//! Applies the limits of the server to the values of a session
+/** A value that is not given is taken from the server, and a root directory is replaced by its path without links.
+
+    @return nullptr if the values are within the limits, or the name of the limit that they exceed
+*/
+DLLLOCAL const char* ssh_sftp_apply_limits(const SshSftpLimits& limits, SshSftpValues& values);
+//! Logs a warning and raises \c SSH-SFTP-LIMIT-ERROR for a session that asks for more than the server allows
+/** @return -1
+*/
+DLLLOCAL int ssh_sftp_refuse_limit(const char* source, const char* limit, const std::string& session_id,
+    const std::string& username, QoreObject* logger, ExceptionSink* xsink);
+//! Returns true if a path is the given directory or is below it; both are absolute paths without links
+DLLLOCAL bool ssh_path_is_within(const std::string& dir, const std::string& path);
+//! Returns a string with all of its bytes, unlike \c QoreString::c_str(), which ends at the first zero byte
+DLLLOCAL std::string ssh_get_string(const QoreString& str);
+//! Checks a string that a C function gets, which would end at a zero byte
+/** @param str the string, as ssh_get_string() returns it
+    @param err the error code
+    @param what what the string is, for the message; the value is not in the message
+
+    @return 0 for OK, -1 if the string has a zero byte and an exception was raised
+*/
+DLLLOCAL int ssh_check_string(const std::string& str, const char* err, const char* what, ExceptionSink* xsink);
+//! Logs a message with a logger object; the message is not a format string
+DLLLOCAL void ssh_log_message(QoreObject* logger, int level, const std::string& msg);
 DLLLOCAL int ssh_session_send_banner(const QoreObject* session_obj, const std::string& banner, ExceptionSink* xsink);
 //! Binds a live SshSession to the server's active-session registry so it deterministically
 //! unregisters itself on disconnect (see SshActiveSessionRegistry).

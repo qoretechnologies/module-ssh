@@ -80,7 +80,7 @@ static int ssh_auth_methods_from_list(const QoreListNode* methods, ExceptionSink
             return 0;
         }
 
-        std::string m = method_str->c_str();
+        std::string m = ssh_get_string(**method_str);
         if (m == "none") {
             rv |= SSH_AUTH_METHOD_NONE;
         } else if (m == "password") {
@@ -95,7 +95,7 @@ static int ssh_auth_methods_from_list(const QoreListNode* methods, ExceptionSink
             rv |= SSH_AUTH_METHOD_GSSAPI_MIC;
         } else {
             xsink->raiseException("SSHAUTHCONTEXT-ARG-ERROR",
-                "unsupported auth method \"%s\"", m.c_str());
+                "unsupported auth method \"%s\"", ssh_log_value(m).c_str());
             return 0;
         }
     }
@@ -219,22 +219,6 @@ static void ssh_session_validate_logger(const QoreObject* logger, const char* er
     }
 }
 
-static void ssh_session_log_message(QoreObject* logger, int level, const std::string& msg) {
-    if (!logger) {
-        return;
-    }
-
-    ExceptionSink xsink;
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
-    args->push(level, &xsink);
-    args->push(new QoreStringNode(msg.c_str()), &xsink);
-    if (xsink) {
-        return;
-    }
-
-    ValueHolder rv(logger->evalMethod("logArgs", *args, &xsink), &xsink);
-}
-
 static bool ssh_policy_mode_enabled(const QoreHashNode* policy) {
     if (!policy) {
         return false;
@@ -249,8 +233,8 @@ static bool ssh_policy_mode_enabled(const QoreHashNode* policy) {
         return false;
     }
 
-    std::string mode_str = mode_str_node->c_str();
-    return mode_str != "disabled";
+    // "disabled" with a zero byte and other text after it disables the session, too
+    return strcmp(mode_str_node->c_str(), "disabled");
 }
 
 static bool ssh_policy_mode_read_only(const QoreHashNode* policy) {
@@ -261,12 +245,23 @@ static bool ssh_policy_mode_read_only(const QoreHashNode* policy) {
     QoreValue mode = policy->getKeyValue("mode");
     if (mode.getType() == NT_STRING) {
         QoreStringValueHelper mode_str(mode);
+        // "read-only" with a zero byte and other text after it is read-only, too
         if (!strcmp(mode_str->c_str(), "read-only")) {
             return true;
         }
     }
 
     return policy->getKeyValue("read_only").getAsBool();
+}
+
+// returns a string of a hash, or an empty string
+static std::string ssh_get_info_string(const QoreHashNode* h, const char* key) {
+    const QoreValue v = h ? h->getKeyValue(key) : QoreValue();
+    if (v.getType() != NT_STRING) {
+        return std::string();
+    }
+    QoreStringValueHelper str(v);
+    return ssh_get_string(**str);
 }
 
 class SshAuthContextPriv : public AbstractPrivateData {
@@ -433,7 +428,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_DETAIL, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_DETAIL, msg_text ? std::string(msg_text) : std::string());
     }
 
     void logInfo(const char* msg_text) const {
@@ -441,7 +436,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_INFO, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_INFO, msg_text ? std::string(msg_text) : std::string());
     }
 
     void logWarn(const char* msg_text) const {
@@ -449,7 +444,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_WARN, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_WARN, msg_text ? std::string(msg_text) : std::string());
     }
 
     void logDebug(const char* msg_text) const {
@@ -457,7 +452,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_DEBUG, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_DEBUG, msg_text ? std::string(msg_text) : std::string());
     }
 
     void logError(const char* msg_text) const {
@@ -465,7 +460,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_ERROR, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_ERROR, msg_text ? std::string(msg_text) : std::string());
     }
 };
 
@@ -480,8 +475,8 @@ public:
 
     SshSessionPriv(QoreHashNode* info, QoreHashNode* auth_info, QoreObject* logger, ssh_session session,
             std::shared_ptr<std::atomic<int64>> active_session_counter, int enabled_auth_methods_mask,
-            int64 keepalive_interval_seconds = -1, int64 idle_timeout_seconds = -1)
-            : info(info), auth_info(auth_info), logger(logger), session(session),
+            int64 keepalive_interval_seconds, int64 idle_timeout_seconds, const SshSftpLimits& limits)
+            : sftp_limits(limits), info(info), auth_info(auth_info), logger(logger), session(session),
             handle(session ? std::make_shared<SshSessionHandle>(session) : nullptr),
             active_session_counter(active_session_counter), enabled_auth_methods_mask(enabled_auth_methods_mask),
             connected(session != nullptr), io_waiters(0),
@@ -542,6 +537,52 @@ public:
                          : nullptr;
     }
 
+    // gets the values of the next SFTP session from the login decision and the limits of the server
+    int getSftpValues(const QoreHashNode* policy, const std::string& username, SshSftpValues& values,
+            ExceptionSink* xsink) const {
+        if (ssh_sftp_get_values(policy, values, xsink)) {
+            return -1;
+        }
+        // the mode "read-only" counts also if the policy has another value for "read_only"
+        if (ssh_policy_mode_read_only(policy)) {
+            values.read_only = 1;
+        }
+        if (!sftp_limits.active()) {
+            return 0;
+        }
+        const char* limit = ssh_sftp_apply_limits(sftp_limits, values);
+        if (!limit) {
+            return 0;
+        }
+        std::string session_id;
+        {
+            std::lock_guard<std::mutex> lock(m);
+            session_id = ssh_get_info_string(info, "session_id");
+        }
+        ReferenceHolder<QoreObject> logger_holder(getLogger(), xsink);
+        return ssh_sftp_refuse_limit("login decision", limit, session_id, username, *logger_holder, xsink);
+    }
+
+    // checks an accepted login decision against the limits of the server
+    int checkSftpLimits(const QoreHashNode* auth_context_info, const QoreHashNode* decision,
+            ExceptionSink* xsink) const {
+        if (!sftp_limits.active() || !decision || !decision->getKeyValue("accepted").getAsBool()) {
+            return 0;
+        }
+        QoreCheckedValueHolder policy_holder(xsink);
+        const QoreHashNode* policy = policy_holder.resolveOrNothing<const QoreHashNode>(
+            decision->getKeyValue("sftp_policy"), "SSHSESSION-AUTH-ERROR", "the \"sftp_policy\" decision key");
+        if (*xsink) {
+            return -1;
+        }
+        // a login without SFTP has no values
+        if (!ssh_policy_mode_enabled(policy)) {
+            return 0;
+        }
+        SshSftpValues values;
+        return getSftpValues(policy, ssh_get_info_string(auth_context_info, "username"), values, xsink);
+    }
+
     int applyAuthDecision(const QoreHashNode* auth_context_info, const QoreHashNode* decision, ExceptionSink* xsink) {
         ReferenceHolder<QoreHashNode> typed_auth_context(
             reinterpret_cast<QoreHashNode*>(hashdeclSshAuthContextInfo->doRuntimeCast(auth_context_info, xsink)), xsink);
@@ -553,6 +594,11 @@ public:
         bool accepted = typed_decision->getKeyValue("accepted").getAsBool();
         if (*xsink) {
             xsink->raiseException("SSHSESSION-AUTH-ERROR", "the auth decision must define a boolean \"accepted\" key");
+            return -1;
+        }
+
+        // a decision that is refused leaves the session as it was
+        if (checkSftpLimits(*typed_auth_context, *typed_decision, xsink)) {
             return -1;
         }
 
@@ -1225,13 +1271,18 @@ public:
 
             QoreValue principal_value = info ? info->getKeyValue("principal") : QoreValue();
             ReferenceHolder<QoreHashNode> sftp_info(new QoreHashNode(hashdeclSftpSessionInfo, xsink), xsink);
+            // the limits are checked again, as a directory can have changed since the login
+            SshSftpValues values;
+            if (getSftpValues(sftp_policy, ssh_get_info_string(*session_info, "username"), values, xsink)) {
+                return nullptr;
+            }
             sftp_info->setKeyValue("session_info", session_info.release(), xsink);
             sftp_info->setKeyValue("principal", principal_value.isNothing()
                 ? QoreValue(new QoreStringNode)
                 : principal_value.refSelf(), xsink);
             sftp_info->setKeyValue("root_dir",
-                sftp_policy ? sftp_policy->getKeyValue("root_dir").refSelf() : QoreValue(), xsink);
-            sftp_info->setKeyValue("read_only", ssh_policy_mode_read_only(sftp_policy), xsink);
+                values.has_root_dir ? QoreValue(new QoreStringNode(values.root_dir)) : QoreValue(), xsink);
+            sftp_info->setKeyValue("read_only", values.read_only == 1, xsink);
             sftp_info->setKeyValue("session_data",
                 info ? info->getKeyValue("session_data").refSelf() : QoreValue(), xsink);
             if (*xsink) {
@@ -1245,7 +1296,7 @@ public:
             // the logger is borrowed: the SFTP session takes its own reference
             ReferenceHolder<QoreObject> logger_holder(getLogger(), xsink);
             QoreObject* rv = ssh_new_sftp_session_object(pgm, sftp_info.release(), nullptr, *logger_holder, nullptr,
-                getHandle(), accepted_channel, xsink);
+                getHandle(), accepted_channel, sftp_limits, xsink);
             if (!*xsink && rv) {
                 logDebug("SshSession accepted SFTP subsystem request");
             }
@@ -1331,6 +1382,8 @@ public:
         return handle;
     }
 
+    // the limits of the server for SFTP sessions: set when the session is created and never changed
+    const SshSftpLimits sftp_limits;
     QoreHashNode* info;
     QoreHashNode* auth_info;
     mutable std::mutex m;
@@ -1492,7 +1545,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_DETAIL, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_DETAIL, msg_text);
     }
 
     void logInfo(const std::string& msg_text) const {
@@ -1500,7 +1553,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_INFO, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_INFO, msg_text);
     }
 
     void logWarn(const std::string& msg_text) const {
@@ -1508,7 +1561,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_WARN, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_WARN, msg_text);
     }
 
     void logDebug(const std::string& msg_text) const {
@@ -1516,7 +1569,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_DEBUG, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_DEBUG, msg_text);
     }
 
     void logError(const std::string& msg_text) const {
@@ -1524,14 +1577,14 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_ERROR, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_ERROR, msg_text);
     }
 };
 
 DLLLOCAL QoreObject* ssh_new_session_object(QoreProgram* pgm, QoreHashNode* info, QoreHashNode* auth_info,
         const QoreObject* logger, ssh_session session, std::shared_ptr<std::atomic<int64>> active_session_counter,
         int enabled_auth_methods_mask, int64 keepalive_interval_seconds, int64 idle_timeout_seconds,
-        ExceptionSink* xsink) {
+        const SshSftpLimits& limits, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> info_holder(info, xsink);
     ReferenceHolder<QoreHashNode> auth_holder(auth_info, xsink);
     ReferenceHolder<QoreObject> logger_holder(logger ? logger->objectRefSelf() : nullptr, xsink);
@@ -1545,7 +1598,8 @@ DLLLOCAL QoreObject* ssh_new_session_object(QoreProgram* pgm, QoreHashNode* info
     ReferenceHolder<QoreObject> obj(new QoreObject(QC_SSHSESSION, pgm), xsink);
     obj->setPrivate(CID_SSHSESSION,
         new SshSessionPriv(info_holder.release(), auth_holder.release(), logger_holder.release(), session,
-            active_session_counter, enabled_auth_methods_mask, keepalive_interval_seconds, idle_timeout_seconds));
+            active_session_counter, enabled_auth_methods_mask, keepalive_interval_seconds, idle_timeout_seconds,
+            limits));
     keep_session = true;
     return obj.release();
 }
@@ -1583,6 +1637,17 @@ DLLLOCAL int ssh_session_set_logger(const QoreObject* session_obj, const QoreObj
     }
     priv->setLogger(logger, xsink);
     return *xsink ? -1 : 0;
+}
+
+DLLLOCAL int ssh_session_check_sftp_limits(const QoreObject* session_obj, const QoreHashNode* auth_context_info,
+        const QoreHashNode* decision, ExceptionSink* xsink) {
+    if (!session_obj) {
+        xsink->raiseException("SSHSESSION-STATE-ERROR", "cannot check a login decision with a null session object");
+        return -1;
+    }
+
+    PrivateDataRefHolder<SshSessionPriv> priv(session_obj, CID_SSHSESSION, xsink);
+    return *xsink ? -1 : priv->checkSftpLimits(auth_context_info, decision, xsink);
 }
 
 DLLLOCAL void ssh_session_set_registry(const QoreObject* session_obj,
@@ -1838,8 +1903,13 @@ hash<SshSessionInfo> SshSession::getInfo() [flags=RET_VALUE_ONLY] {
 /** Records the authentication request metadata and the typed decision on the
     session, updating the public session info.
 
+    The decision counts for the next SFTP session; an SFTP session that is open keeps its values.
+
     @param auth_context_info the authentication request metadata
     @param decision the typed authentication decision
+
+    @throw SSH-SFTP-LIMIT-ERROR the decision asks for more than the server allows for SFTP sessions (see
+    @ref sshsftplimits); the session stays as it was
  */
 nothing SshSession::applyAuthDecision(hash<SshAuthContextInfo> auth_context_info, hash<SshAuthDecision> decision) [flags=NAMED_ARGS] {
     priv->applyAuthDecision(auth_context_info, decision, xsink);

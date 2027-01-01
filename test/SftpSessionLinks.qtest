@@ -1,0 +1,479 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2027 Qore Technologies, s.r.o.
+
+%requires qore >= 3.0
+%requires FsUtil
+%requires QUnit
+%requires Util
+%requires ssh
+
+%exec-class SftpSessionLinksTest
+
+#! Local files of a transfer below the root directory of the session
+class SftpSessionLinksTest inherits QUnit::Test {
+    private {
+        #! the directory of the test
+        TmpDir tmp;
+        #! the root directory of the session
+        string root;
+        #! a directory outside
+        string outside;
+
+        #! the ways to publish a file
+        const Ways = (
+            {"name": "copy", "atomic": False, "move": False},
+            {"name": "move", "atomic": False, "move": True},
+            {"name": "atomic copy", "atomic": True, "move": False},
+            {"name": "atomic move", "atomic": True, "move": True},
+        );
+    }
+
+    constructor() : Test("SftpSessionLinksTest", "1.0", \ARGV) {
+        addTestCase("publish below the root directory", \testPublish());
+        addTestCase("publish to a path with a link", \testPublishLinks());
+        addTestCase("retrieve below the root directory", \testRetrieve());
+        addTestCase("retrieve a path with a link", \testRetrieveLinks());
+        addTestCase("the root directory can have links", \testRoot());
+        addTestCase("a directory above the root directory can only be searched", \testSearchOnly());
+        addTestCase("relative paths", \testRelative());
+        addTestCase("paths that name a directory", \testDirectoryNames());
+        addTestCase("paths with a zero byte", \testZeroByte());
+        addTestCase("paths outside the root directory", \testOutside());
+        addTestCase("the source of a move is a regular file", \testMoveSource());
+        addTestCase("a move in a sandbox needs the right to delete the source", \testMoveAccess());
+        set_return_value(main());
+    }
+
+    setUp() {
+        tmp = new TmpDir();
+        root = tmp.path + "/root";
+        outside = tmp.path + "/outside";
+        foreach string dir in ((root, root + "/dir", outside)) {
+            mkdir(dir);
+        }
+        writeFile(outside + "/file", "outside");
+        writeFile(root + "/dir/file", "inside");
+        symlink(outside, root + "/to-outside");
+        symlink(root + "/dir", root + "/to-inside");
+        symlink(outside + "/file", root + "/file-outside");
+        symlink(root + "/dir/file", root + "/file-inside");
+        symlink(outside + "/new", root + "/file-missing");
+    }
+
+    testPublish() {
+        foreach hash<auto> way in (Ways) {
+            # a new file, one that is replaced, and one in directories that do not exist
+            foreach string path in (("/new", "/new", "/dir/file", "/a/b/c/new", "//a/./b/new")) {
+                string data = get_random_string(20);
+                publish(root, root + path, way, data);
+                assertEq(data, ReadOnlyFile::readTextFile(root + path), way.name + " " + path);
+            }
+            remove_tree(root + "/a");
+            unlink(root + "/new");
+            # without create_parents
+            assertThrows("SFTPSESSION-FILESYSTEM-ERROR", \publish(), (root, root + "/a/new", way, "data", False));
+            assertFalse(is_dir(root + "/a"));
+        }
+    }
+
+    testPublishLinks() {
+        list<string> before = getTree();
+        foreach hash<auto> way in (Ways) {
+            foreach string path in (("/to-outside/file", "/to-outside/new", "/to-outside/a/new", "/to-inside/file",
+                "/to-inside/new", "/dir/../../outside/file")) {
+                checkRefused("publishLocalFile", \publish(), (root, root + path, way, "data"));
+                assertEq(before, getTree(), way.name + " " + path);
+            }
+            # a link as the last name
+            foreach string path in (("/file-outside", "/file-inside", "/file-missing")) {
+                if (way.atomic) {
+                    # only a regular file can be replaced
+                    assertThrows("SFTP-ATOMIC-PUBLISH-ERROR", \publish(), (root, root + path, way, "data"));
+                } else {
+                    checkRefused("publishLocalFile", \publish(), (root, root + path, way, "data"));
+                }
+                assertEq(before, getTree(), way.name + " " + path);
+            }
+        }
+        assertEq("outside", ReadOnlyFile::readTextFile(outside + "/file"));
+        assertEq("inside", ReadOnlyFile::readTextFile(root + "/dir/file"));
+    }
+
+    testRetrieve() {
+        string target = tmp.path + "/target/file";
+        foreach bool move in ((False, True)) {
+            retrieve(root, root + "/dir/file", target, move);
+            assertEq("inside", ReadOnlyFile::readTextFile(target));
+            assertEq(!move, is_file(root + "/dir/file"));
+            unlink(target);
+        }
+        assertThrows("SFTPSESSION-FILESYSTEM-ERROR", \retrieve(), (root, root + "/dir/missing", target, False));
+        assertFalse(is_file(target));
+    }
+
+    testRetrieveLinks() {
+        list<string> before = getTree();
+        foreach bool move in ((False, True)) {
+            foreach string path in (("/to-outside/file", "/to-inside/file", "/file-outside", "/file-inside",
+                "/file-missing", "/../outside/file")) {
+                checkRefused("retrieveLocalFile", \retrieve(), (root, root + path, tmp.path + "/target", move));
+                assertEq(before, getTree(), path);
+            }
+        }
+    }
+
+    testRoot() {
+        symlink(root, tmp.path + "/link");
+        symlink(tmp.path, tmp.path + "/above");
+        # the root directory of the session, and the path of the file
+        foreach hash<auto> row in ((
+            {"root": root + "/", "path": root},
+            {"root": tmp.path + "/link", "path": tmp.path + "/link"},
+            {"root": tmp.path + "/above/root", "path": tmp.path + "/above/root"},
+            # another path of the same directory
+            {"root": root, "path": tmp.path + "/link"},
+            {"root": tmp.path + "/link", "path": root},
+            {"root": root, "path": outside + "/../root"},
+            {"root": "/", "path": realpath(root)},
+        )) {
+            string label = sprintf("%y", row);
+            foreach hash<auto> way in (Ways) {
+                publish(row.root, row.path + "/dir/file", way, way.name);
+                assertEq(way.name, ReadOnlyFile::readTextFile(root + "/dir/file"), label);
+                checkRefused("publishLocalFile", \publish(), (row.root, row.path + "/to-outside/file", way, "data"));
+            }
+            retrieve(row.root, row.path + "/dir/file", tmp.path + "/target", False);
+            checkRefused("retrieveLocalFile", \retrieve(),
+                (row.root, row.path + "/to-outside/file", tmp.path + "/target", False));
+        }
+        assertEq("outside", ReadOnlyFile::readTextFile(outside + "/file"));
+
+        # a root directory that does not exist is created with the directories below it
+        publish(tmp.path + "/new-root", tmp.path + "/new-root/a/file", Ways[0], "data");
+        assertEq("data", ReadOnlyFile::readTextFile(tmp.path + "/new-root/a/file"));
+        # the root directory is not a file
+        assertThrows("SFTPSESSION-FILESYSTEM-ERROR", \publish(), (root, root, Ways[0], "data"));
+    }
+
+    testSearchOnly() {
+        if (!geteuid()) {
+            testSkip("root can read every directory, so the modes set here have no effect");
+        }
+        # the names in the directory above cannot be read, and those below the root directory cannot either
+        string above = tmp.path + "/above";
+        string base = above + "/root";
+        foreach string dir in ((above, base, base + "/dir")) {
+            mkdir(dir);
+        }
+        symlink(outside, base + "/dir/link");
+        string source = base + "/dir/file";
+        foreach string dir in ((above, base)) {
+            chmod(dir, 0100);
+        }
+        on_exit {
+            foreach string dir in ((above, base)) {
+                chmod(dir, 0700);
+            }
+        }
+        foreach hash<auto> way in (Ways) {
+            publish(base, source, way, way.name);
+            assertEq(way.name, ReadOnlyFile::readTextFile(source));
+            checkRefused("publishLocalFile", \publish(), (base, base + "/dir/link/file", way, "data"));
+        }
+        retrieve(base, source, tmp.path + "/target", False);
+        assertEq(Ways.last().name, ReadOnlyFile::readTextFile(tmp.path + "/target"));
+        checkRefused("retrieveLocalFile", \retrieve(), (base, base + "/dir/link/file", tmp.path + "/target", False));
+        assertEq("outside", ReadOnlyFile::readTextFile(outside + "/file"));
+    }
+
+    testRelative() {
+        string old = getcwd();
+        on_exit chdir(old);
+        # the working directory, the root directory of the session, and the path of the root directory in the paths
+        foreach hash<auto> row in ((
+            {"cwd": root, "root": root, "path": ""},
+            {"cwd": root, "root": root, "path": "./"},
+            {"cwd": root, "root": ".", "path": ""},
+            {"cwd": root, "root": "/", "path": ""},
+            {"cwd": root + "/dir", "root": "/", "path": "./../", "refused": True},
+            {"cwd": root + "/dir", "root": root, "path": "../", "refused": True},
+            {"cwd": tmp.path, "root": root, "path": "root/"},
+            {"cwd": tmp.path, "root": root, "path": "outside/../root/"},
+            {"cwd": tmp.path, "root": "root", "path": "root/"},
+            {"cwd": tmp.path, "root": "./root/", "path": root + "/"},
+            {"cwd": tmp.path, "root": "/", "path": "root/"},
+        )) {
+            assertEq(0, chdir(row.cwd));
+            string label = sprintf("%y", row);
+            foreach hash<auto> way in (Ways) {
+                if (row.refused) {
+                    # ".." below the root directory
+                    checkRefused("publishLocalFile", \publish(), (row.root, row.path + "dir/file", way, "data"));
+                } else {
+                    publish(row.root, row.path + "dir/file", way, way.name);
+                    assertEq(way.name, ReadOnlyFile::readTextFile(root + "/dir/file"), label);
+                }
+                checkRefused("publishLocalFile", \publish(), (row.root, row.path + "to-outside/file", way, "data"));
+                checkRefused("publishLocalFile", \publish(), (row.root, row.path + "to-inside/file", way, "data"));
+            }
+            if (!row.refused) {
+                retrieve(row.root, row.path + "dir/file", tmp.path + "/target", False);
+                assertEq(Ways.last().name, ReadOnlyFile::readTextFile(tmp.path + "/target"), label);
+            }
+            foreach string path in (("to-outside/file", "file-outside", "file-inside")) {
+                foreach bool move in ((False, True)) {
+                    checkRefused("retrieveLocalFile", \retrieve(),
+                        (row.root, row.path + path, tmp.path + "/target", move));
+                }
+            }
+            assertEq("outside", ReadOnlyFile::readTextFile(outside + "/file"), label);
+        }
+
+        # a path outside the root directory is used as it is
+        assertEq(0, chdir(tmp.path));
+        publish(root, "outside/new", Ways[0], "data");
+        assertEq("data", ReadOnlyFile::readTextFile(outside + "/new"));
+        # a root directory that does not exist is created
+        publish("new-root", "new-root/a/file", Ways[0], "data");
+        assertEq("data", ReadOnlyFile::readTextFile(tmp.path + "/new-root/a/file"));
+        # a message has the path as given
+        try {
+            retrieve(root, "root/missing", tmp.path + "/target", False);
+            fail("the file does not exist");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SFTPSESSION-FILESYSTEM-ERROR", ex.err);
+            assertRegex("'root/missing'", ex.desc);
+        }
+
+        # a working directory that does not exist any more: a relative path has no meaning
+        string gone = tmp.path + "/gone";
+        mkdir(gone);
+        assertEq(0, chdir(gone));
+        rmdir(gone);
+        assertThrows("SFTPSESSION-FILESYSTEM-ERROR", \retrieve(), (root, "file", tmp.path + "/target", False));
+        retrieve(root, root + "/dir/file", tmp.path + "/target", False);
+    }
+
+    testDirectoryNames() {
+        list<string> before = getTree();
+        foreach string path in (("/dir/file/", "/dir/file/.", "/dir/file/./", "/dir/./file//.", "/new/.", "/dir/.", "/.")) {
+            foreach hash<auto> way in (Ways) {
+                checkNoFile("publishLocalFile", \publish(), (root, root + path, way, "data"));
+                assertEq(before, getTree(), way.name + " " + path);
+            }
+            foreach bool move in ((False, True)) {
+                checkNoFile("retrieveLocalFile", \retrieve(), (root, root + path, tmp.path + "/target", move));
+                assertEq(before, getTree(), path);
+                assertFalse(is_file(tmp.path + "/target"));
+            }
+        }
+        assertEq("inside", ReadOnlyFile::readTextFile(root + "/dir/file"));
+    }
+
+    testZeroByte() {
+        string source = tmp.path + "/source";
+        string target = tmp.path + "/target";
+        writeFile(source, "data");
+        list<string> before = getTree();
+        foreach string path in (("/dir/file\0", "/dir/file\0.txt", "/\0/file")) {
+            foreach *string session_root in ((root, NOTHING)) {
+                foreach hash<auto> way in (Ways) {
+                    SftpSession session = getSession(session_root, root + path, way.atomic);
+                    checkZeroByte(\session.publishLocalFile(), (source, way.move));
+                }
+                foreach bool move in ((False, True)) {
+                    SftpSession session = getSession(session_root, root + path, False);
+                    checkZeroByte(\session.retrieveLocalFile(), (target, move));
+                }
+            }
+        }
+        foreach bool move in ((False, True)) {
+            # the local name, and the root directory of the session
+            SftpSession session = getSession(root, root + "/dir/file", False);
+            checkZeroByte(\session.publishLocalFile(), (source + "\0", move));
+            checkZeroByte(\session.retrieveLocalFile(), (target + "\0", move));
+            session = getSession(root + "\0", root + "/dir/file", False);
+            checkZeroByte(\session.publishLocalFile(), (source, move));
+            checkZeroByte(\session.retrieveLocalFile(), (target, move));
+        }
+        assertEq(before, getTree());
+        assertEq("data", ReadOnlyFile::readTextFile(source));
+        assertEq("inside", ReadOnlyFile::readTextFile(root + "/dir/file"));
+        assertFalse(is_file(target));
+    }
+
+    testOutside() {
+        # the program of the server can choose a path outside, and a session without a root directory has no limit
+        foreach hash<auto> way in (Ways) {
+            foreach *string session_root in ((root, NOTHING)) {
+                publish(session_root, outside + "/file", way, way.name);
+                assertEq(way.name, ReadOnlyFile::readTextFile(outside + "/file"));
+            }
+            publish(NOTHING, root + "/to-outside/file", way, "no root");
+            assertEq("no root", ReadOnlyFile::readTextFile(outside + "/file"));
+        }
+        retrieve(root, outside + "/file", tmp.path + "/target", False);
+        retrieve(NOTHING, root + "/file-outside", tmp.path + "/target", False);
+        assertEq("no root", ReadOnlyFile::readTextFile(tmp.path + "/target"));
+    }
+
+    testMoveSource() {
+        list<string> before = getTree();
+        foreach *string session_root in ((root, NOTHING)) {
+            # a directory, and a link that the program of the server names
+            foreach string source in ((outside, root + "/file-inside")) {
+                foreach bool atomic in ((False, True)) {
+                    SftpSession session = getSession(session_root, root + "/new", atomic);
+                    assertThrows("SFTP-ATOMIC-PUBLISH-ERROR", \session.publishLocalFile(), (source, True));
+                    assertEq(before, getTree(), source);
+                }
+            }
+            assertThrows("SFTPSESSION-FILESYSTEM-ERROR", \retrieve(),
+                (session_root, root + "/dir", tmp.path + "/target", True));
+            assertEq(before, getTree());
+        }
+        assertThrows("SFTPSESSION-FILESYSTEM-ERROR", \retrieve(),
+            (NOTHING, root + "/file-inside", tmp.path + "/target", True));
+        assertEq(before, getTree());
+    }
+
+    testMoveAccess() {
+        string dir = realpath(tmp.path);
+        string source = dir + "/source";
+        foreach bool may_delete in ((False, True)) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(False);
+            sm.addFilesystemAllowedPath(dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE | (may_delete ? QSEC_DELETE : 0));
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("auto sub publish(object s, string path, bool move) { return s.publishLocalFile(path, move); }"
+                "auto sub retrieve(object s, string path, bool move) { return s.retrieveLocalFile(path, move); }",
+                "sandbox");
+            foreach bool move in ((False, True)) {
+                bool allowed = !move || may_delete;
+                string label = sprintf("move: %y delete: %y", move, may_delete);
+                writeFile(source, "data");
+                SftpSession session = getSession(NOTHING, dir + "/published", False);
+                if (allowed) {
+                    assertTrue(p.callFunction("publish", session, source, move).completed, label);
+                } else {
+                    assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("publish", session, source, move));
+                }
+                assertEq(allowed, is_file(dir + "/published"), label);
+                assertEq(!(allowed && move), is_file(source), label);
+                unlink(dir + "/published");
+
+                writeFile(source, "data");
+                session = getSession(NOTHING, source, False);
+                if (allowed) {
+                    assertTrue(p.callFunction("retrieve", session, dir + "/retrieved", move).completed, label);
+                } else {
+                    assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(),
+                        ("retrieve", session, dir + "/retrieved", move));
+                }
+                assertEq(allowed, is_file(dir + "/retrieved"), label);
+                assertEq(!(allowed && move), is_file(source), label);
+                unlink(dir + "/retrieved");
+            }
+        }
+    }
+
+    private publish(*string session_root, string path, hash<auto> way, string data, bool create_parents = True) {
+        string source = tmp.path + "/source";
+        writeFile(source, data);
+        on_exit unlink(source);
+        SftpSession session = getSession(session_root, path, way.atomic);
+        assertTrue(session.publishLocalFile(source, way.move, create_parents).completed);
+        # nothing is left of the staging
+        assertEq((), glob(dirname(path) + "/.part*") ?? ());
+    }
+
+    private retrieve(*string session_root, string path, string target, bool move) {
+        assertTrue(getSession(session_root, path, False).retrieveLocalFile(target, move).completed);
+    }
+
+    #! checks the refusal, which does not have the target of a link
+    private checkRefused(string method, code f, list<auto> args) {
+        try {
+            call_function_args(f, args);
+            fail("the path was used");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SFTPSESSION-FILESYSTEM-ERROR", ex.err);
+            assertEq(sprintf("SftpSession::%s(): the path leaves the root directory of the session or has a link below "
+                "it", method), ex.desc);
+        }
+    }
+
+    #! checks the refusal of a path that names a directory
+    private checkNoFile(string method, code f, list<auto> args) {
+        try {
+            call_function_args(f, args);
+            fail("the path was used");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SFTPSESSION-FILESYSTEM-ERROR", ex.err);
+            assertEq(sprintf("SftpSession::%s(): the path does not name a file below the root directory of the session",
+                method), ex.desc);
+        }
+    }
+
+    #! checks the refusal of a path with a zero byte
+    private checkZeroByte(code f, list<auto> args) {
+        try {
+            call_function_args(f, args);
+            fail("the path was used");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SFTPSESSION-FILESYSTEM-ERROR", ex.err);
+            assertRegex(" must not have a zero byte$", ex.desc);
+        }
+    }
+
+    #! returns every name below the directory of the test
+    private list<string> getTree() {
+        list<string> rv;
+        list<string> dirs = (root, root + "/dir", outside);
+        foreach string dir in (dirs) {
+            Dir d();
+            d.chdir(dir);
+            rv += map dir + "/" + $1, d.list();
+        }
+        return sort(rv);
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(data);
+    }
+
+    private static SftpSession getSession(*string root_dir, string path, bool atomic) {
+        date ts = now();
+        SftpSession session(<SftpSessionInfo>{
+            "session_info": <SshSessionInfo>{
+                "session_id": "s-1",
+                "server_name": "links",
+                "listener_name": "main",
+                "remote_address": "127.0.0.1",
+                "remote_port": 22,
+                "local_address": "127.0.0.1",
+                "local_port": 2222,
+                "authenticated": True,
+                "started": ts,
+                "last_activity": ts,
+            },
+            "principal": "user",
+            "root_dir": root_dir,
+            "read_only": False,
+        });
+        session.applyTransferInfo(<SftpTransferInfo>{
+            "operation": "upload",
+            "path": "/file",
+            "temporary_path": dirname(path) + "/.part-" + get_random_string(8),
+            "final_path": path,
+            "atomic_publish": atomic,
+            "completed": False,
+        });
+        return session;
+    }
+}
