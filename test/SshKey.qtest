@@ -100,6 +100,7 @@ class SshKeyTest inherits QUnit::Test {
         addTestCase("error: invalid hash type", \testErrorInvalidHashType());
         addTestCase("error: invalid file format", \testErrorInvalidFileFormat());
         addTestCase("error: passphrase with a zero byte", \testErrorPassphraseZeroByte());
+        addTestCase("error: path with a zero byte", \testErrorPathZeroByte());
 
         # Constants
         addTestCase("constants are defined", \testConstants());
@@ -495,6 +496,25 @@ class SshKeyTest inherits QUnit::Test {
             assertFalse(is_file(new_path));
         }
         assertEq(key.getFingerprint(), Qore::Ssh::SshKey::readPrivateKeyFile(path, "first").getFingerprint());
+    }
+
+    testErrorPathZeroByte() {
+        Qore::Ssh::SshKey key = Qore::Ssh::SshKey::generate(SSH_KEYTYPE_ED25519);
+        TmpDir dir("module-ssh-key-test-");
+        string path = dir.path + "/key";
+        key.writePrivateKeyFile(path);
+        key.writePublicKeyFile(path + ".pub");
+        list<string> before = glob(dir.path + "/*");
+        foreach code f in ((
+            sub () { key.writePrivateKeyFile(dir.path + "/new\0"); },
+            sub () { key.writePublicKeyFile(dir.path + "/new\0.pub"); },
+            sub () { Qore::Ssh::SshKey::readPrivateKeyFile(path + "\0"); },
+            sub () { Qore::Ssh::SshKey::readPublicKeyFile(path + ".pub\0"); },
+            sub () { Qore::Ssh::SshKey imported(path + "\0.txt"); },
+        )) {
+            assertThrows("SSHKEY-ARG-ERROR", "^the path must not have a zero byte$", f);
+        }
+        assertEq(before, glob(dir.path + "/*"));
     }
 
     testErrorInvalidFileFormat() {

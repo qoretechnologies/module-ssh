@@ -36,6 +36,7 @@ class SftpSessionLinksTest inherits QUnit::Test {
         addTestCase("retrieve below the root directory", \testRetrieve());
         addTestCase("retrieve a path with a link", \testRetrieveLinks());
         addTestCase("the root directory can have links", \testRoot());
+        addTestCase("a directory above the root directory can only be searched", \testSearchOnly());
         addTestCase("relative paths", \testRelative());
         addTestCase("paths that name a directory", \testDirectoryNames());
         addTestCase("paths with a zero byte", \testZeroByte());
@@ -154,6 +155,34 @@ class SftpSessionLinksTest inherits QUnit::Test {
         assertEq("data", ReadOnlyFile::readTextFile(tmp.path + "/new-root/a/file"));
         # the root directory is not a file
         assertThrows("SFTPSESSION-FILESYSTEM-ERROR", \publish(), (root, root, Ways[0], "data"));
+    }
+
+    testSearchOnly() {
+        # the names in the directory above cannot be read, and those below the root directory cannot either
+        string above = tmp.path + "/above";
+        string base = above + "/root";
+        foreach string dir in ((above, base, base + "/dir")) {
+            mkdir(dir);
+        }
+        symlink(outside, base + "/dir/link");
+        string source = base + "/dir/file";
+        foreach string dir in ((above, base)) {
+            chmod(dir, 0100);
+        }
+        on_exit {
+            foreach string dir in ((above, base)) {
+                chmod(dir, 0700);
+            }
+        }
+        foreach hash<auto> way in (Ways) {
+            publish(base, source, way, way.name);
+            assertEq(way.name, ReadOnlyFile::readTextFile(source));
+            checkRefused("publishLocalFile", \publish(), (base, base + "/dir/link/file", way, "data"));
+        }
+        retrieve(base, source, tmp.path + "/target", False);
+        assertEq(Ways.last().name, ReadOnlyFile::readTextFile(tmp.path + "/target"));
+        checkRefused("retrieveLocalFile", \retrieve(), (base, base + "/dir/link/file", tmp.path + "/target", False));
+        assertEq("outside", ReadOnlyFile::readTextFile(outside + "/file"));
     }
 
     testRelative() {

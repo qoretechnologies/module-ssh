@@ -265,8 +265,8 @@ static bool ssh_get_hash_string(const QoreHashNode* h, const char* key, std::str
     return true;
 }
 
-static bool ssh_string_in_list(const QoreListNode* l, const char* value) {
-    if (!l || !value || !*value) {
+static bool ssh_string_in_list(const QoreListNode* l, const std::string& value) {
+    if (!l || value.empty()) {
         return false;
     }
 
@@ -274,7 +274,7 @@ static bool ssh_string_in_list(const QoreListNode* l, const char* value) {
         QoreValue entry = l->retrieveEntry(i);
         if (entry.getType() == NT_STRING) {
             QoreStringValueHelper str(entry);
-            if (!strcmp(str->c_str(), value)) {
+            if (ssh_get_string(**str) == value) {
                 return true;
             }
         }
@@ -2721,7 +2721,7 @@ public:
             QoreValue request_type = metadata->getKeyValue("request_type");
             if (request_type.getType() == NT_STRING) {
                 QoreStringValueHelper str(request_type);
-                request_type_str = str->c_str();
+                request_type_str = ssh_get_string(**str);
             }
         }
         std::string listener_name_str;
@@ -2735,7 +2735,7 @@ public:
         QoreValue policy_mode = policy->getKeyValue("mode");
         if (policy_mode.getType() == NT_STRING) {
             QoreStringValueHelper str(policy_mode);
-            policy_mode_str = str->c_str();
+            policy_mode_str = ssh_get_string(**str);
         }
 
         if (request_type_str == "exec") {
@@ -2763,11 +2763,15 @@ public:
             QoreValue subsystem_value = metadata->getKeyValue("subsystem");
             if (subsystem_value.getType() == NT_STRING) {
                 QoreStringValueHelper str(subsystem_value);
-                subsystem = str->c_str();
+                subsystem = ssh_get_string(**str);
             }
         }
         if (subsystem.empty()) {
             return makeDeniedCommandResult("the subsystem request is missing a subsystem name", xsink);
+        }
+        // such a name is not the one of a service with a check of its own, as "sftp" below
+        if (subsystem.find('\0') != std::string::npos) {
+            return makeDeniedCommandResult("the requested subsystem is not allowed", xsink);
         }
 
         if (listener) {
@@ -2794,7 +2798,7 @@ public:
         if (*xsink) {
             return nullptr;
         }
-        if (!allow_all_subsystems && !ssh_string_in_list(allowed_subsystems, subsystem.c_str())) {
+        if (!allow_all_subsystems && !ssh_string_in_list(allowed_subsystems, subsystem)) {
             return makeDeniedCommandResult("the requested subsystem is not allowed", xsink);
         }
 
@@ -3056,8 +3060,7 @@ static string SshServer::formatLogValue(string value, int max_bytes = 256) [flag
     } else {
         s = *str;
     }
-    return new QoreStringNode(ssh_log_value(std::string(s->c_str(), s->strlen()),
-        max_bytes > 0 ? static_cast<size_t>(max_bytes) : 0), QCS_UTF8);
+    return new QoreStringNode(ssh_log_value(*s, max_bytes > 0 ? static_cast<size_t>(max_bytes) : 0), QCS_UTF8);
 }
 
 //! Starts the SSH server
@@ -3209,7 +3212,7 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
                     QoreValue session_id_value = session_info->getKeyValue("session_id");
                     if (session_id_value.getType() == NT_STRING) {
                         QoreStringValueHelper str(session_id_value);
-                        session_id = str->c_str();
+                        session_id = ssh_log_value(**str, SSH_LOG_NAME_BYTES);
                     }
                     priv->logDetail("session "
                         + session_id
@@ -3251,7 +3254,7 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
             QoreStringValueHelper session_id(auth_info->getKeyValue("session_id"));
             std::ostringstream msg;
             msg << "SshServer authenticateSession session_id="
-                << session_id->c_str()
+                << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
                 << " accepted public-key probe";
             priv->logInfo(msg.str());
             continue;
@@ -3284,7 +3287,7 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
             QoreStringValueHelper session_id(auth_info->getKeyValue("session_id"));
             std::ostringstream msg;
             msg << "SshServer authenticateSession session_id="
-                << session_id->c_str()
+                << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
                 << " partial auth success, continuing";
             priv->logInfo(msg.str());
             continue;
@@ -3296,7 +3299,7 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
         QoreStringValueHelper session_id(auth_info->getKeyValue("session_id"));
         std::ostringstream msg;
         msg << "SshServer authenticateSession session_id="
-            << session_id->c_str()
+            << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
             << " accepted=" << (accepted ? "true" : "false");
         priv->logInfo(msg.str());
         return decision.release();
@@ -3344,8 +3347,8 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     QoreStringValueHelper command_name(request->getKeyValue("command"));
     std::ostringstream msg;
     msg << "SshServer dispatchCommandSession session_id="
-        << session_id->c_str()
-        << " command=" << ssh_log_value(command_name->c_str())
+        << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
+        << " command=" << ssh_log_value(**command_name)
         << " accepted=" << (result->getKeyValue("accepted").getAsBool() ? "true" : "false");
     priv->logInfo(msg.str());
     return result.release();
@@ -3396,8 +3399,8 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
         updated_info->getKeyValue("session_info").get<QoreHashNode>()->getKeyValue("session_id"));
     QoreStringValueHelper principal(updated_info->getKeyValue("principal"));
     msg << "SshServer dispatchSftpSession session_id="
-        << session_id->c_str()
-        << " principal=" << ssh_log_value(principal->c_str(), SSH_LOG_NAME_BYTES);
+        << ssh_log_value(**session_id, SSH_LOG_NAME_BYTES)
+        << " principal=" << ssh_log_value(**principal, SSH_LOG_NAME_BYTES);
     priv->logInfo(msg.str());
     return sftp_holder.release();
 }
@@ -3456,7 +3459,7 @@ hash<SftpTransferDecision> SshServer::evaluateSftpTransferRequest(SftpSession sf
     std::ostringstream msg;
     QoreStringValueHelper path(request->getKeyValue("path"));
     msg << "SshServer evaluateSftpTransferRequest path="
-        << ssh_log_value(path->c_str())
+        << ssh_log_value(**path)
         << " allowed=" << (allowed ? "true" : "false");
     priv->logInfo(msg.str());
     return final_decision.release();

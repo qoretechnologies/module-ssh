@@ -167,16 +167,21 @@ static int ssh_sftp_ensure_parent_dirs(const std::string& path, ExceptionSink* x
     return 0;
 }
 
-#ifdef O_PATH
+// a directory is opened to find names in it, which needs the right to search it, not to read it; a system with neither
+// flag needs both rights for every directory above and below the root directory of a session
+#if defined(O_PATH)
 #define SSH_OPEN_DIRECTORY (O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#elif defined(O_SEARCH)
+#define SSH_OPEN_DIRECTORY (O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
 #else
 #define SSH_OPEN_DIRECTORY (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
 #endif
 
 //! A local file of a transfer
-/** A file below the root directory of the session is used through the directory that holds it: the root directory is
-    resolved once and opened, and each directory below it is opened in the one before it without following a link, so
-    that a link that is there or appears later is not followed.  Any other file is used by its path.
+/** A file below the root directory of the session is used through the directory that holds it: the path of the root
+    directory is resolved once, and each directory of this path and below it is opened in the one before it without
+    following a link, so that a link that appears later is not followed, above the root directory or below it.  Any
+    other file is used by its path.
 */
 class SshLocalFile {
 public:
@@ -316,31 +321,34 @@ public:
                     QSEC_WRITE, xsink)) {
             return -1;
         }
-        int fd = ::open(real_root.c_str(), SSH_OPEN_DIRECTORY);
-        if (fd < 0) {
-            return raiseErrno(errno, "cannot open the root directory of the session", xsink);
+        // the resolved path of the root directory: an absolute path without links, "." and ".."
+        int err = enter("/");
+        for (size_t pos = 1; !err && pos < real_root.size();) {
+            const size_t end = std::min(real_root.find('/', pos), real_root.size());
+            err = enter(real_root.substr(pos, end - pos));
+            pos = end + 1;
         }
-        dir_fd = fd;
+        if (err) {
+            return raiseErrno(err, "cannot open the root directory of the session", xsink);
+        }
         std::string current = real_root == "/" ? std::string() : real_root;
         for (size_t i = 0; i + 1 < parts.size(); ++i) {
-            const char* part = parts[i].c_str();
-            current += '/' + parts[i];
-            fd = ::openat(dir_fd, part, SSH_OPEN_DIRECTORY);
-            if (fd < 0 && errno == ENOENT && create_parents) {
+            const std::string& part = parts[i];
+            current += '/' + part;
+            err = enter(part);
+            if (err == ENOENT && create_parents) {
                 if (ssh_sftp_check_fs_access(current, QSEC_CREATE, xsink)) {
                     return -1;
                 }
-                if (::mkdirat(dir_fd, part, 0700) && errno != EEXIST) {
+                if (::mkdirat(dir_fd, part.c_str(), 0700) && errno != EEXIST) {
                     return raiseErrno(errno, "cannot create a parent directory", xsink);
                 }
-                fd = ::openat(dir_fd, part, SSH_OPEN_DIRECTORY);
+                err = enter(part);
             }
-            if (fd < 0) {
-                const int err = errno;
-                return isLink(part) ? raiseOutside(xsink) : raiseErrno(err, "cannot open a parent directory", xsink);
+            if (err) {
+                return isLink(part.c_str()) ? raiseOutside(xsink)
+                    : raiseErrno(err, "cannot open a parent directory", xsink);
             }
-            ::close(dir_fd);
-            dir_fd = fd;
         }
         return 0;
     }
@@ -358,12 +366,9 @@ public:
             name += file_name;
             return 0;
         }
-        const int fd = ::openat(dir_fd, name.c_str(), SSH_OPEN_DIRECTORY);
-        if (fd < 0) {
-            return raiseErrno(errno, "cannot open the temporary directory", xsink);
+        if (const int err = enter(name)) {
+            return raiseErrno(err, "cannot open the temporary directory", xsink);
         }
-        ::close(dir_fd);
-        dir_fd = fd;
         name = file_name;
         return 0;
     }
@@ -377,11 +382,12 @@ public:
         if (!below_root) {
             return 0;
         }
-        file.dir_fd = ::openat(dir_fd, ".", SSH_OPEN_DIRECTORY);
-        if (file.dir_fd < 0) {
-            file.dir_fd = AT_FDCWD;
+        assert(file.dir_fd == AT_FDCWD);
+        const int fd = openDirectory(".");
+        if (fd < 0) {
             return raiseErrno(errno, "cannot open the directory of the file", xsink);
         }
+        file.dir_fd = fd;
         return 0;
     }
 
@@ -429,6 +435,32 @@ private:
     const char* function = "";
     int dir_fd = AT_FDCWD;
     bool below_root = false;
+
+    //! opens a directory in the open one without following a link
+    /** @return the descriptor, or -1 with the error in \c errno
+    */
+    int openDirectory(const char* directory) const {
+        int fd;
+        do {
+            fd = ::openat(dir_fd, directory, SSH_OPEN_DIRECTORY);
+        } while (fd < 0 && errno == EINTR);
+        return fd;
+    }
+
+    //! replaces the open directory with one in it, or with "/"
+    /** @return 0 for OK, or the error code; the open directory is not changed then
+    */
+    int enter(const std::string& directory) {
+        const int fd = openDirectory(directory.c_str());
+        if (fd < 0) {
+            return errno;
+        }
+        if (dir_fd >= 0) {
+            ::close(dir_fd);
+        }
+        dir_fd = fd;
+        return 0;
+    }
 
     //! makes a relative path absolute with the working directory of the process
     int makeAbsolute(std::string& p, ExceptionSink* xsink) const {
@@ -4004,7 +4036,7 @@ public:
                     bool has_err = false;
                     if (err.getType() == NT_STRING) {
                         QoreStringValueHelper str(err);
-                        msg += ssh_log_value(str->c_str());
+                        msg += ssh_log_value(**str);
                         has_err = true;
                     }
                     if (desc.getType() == NT_STRING) {
@@ -4012,7 +4044,7 @@ public:
                         if (has_err) {
                             msg += ": ";
                         }
-                        msg += ssh_log_value(str->c_str());
+                        msg += ssh_log_value(**str);
                     }
                 }
                 logWarn(msg);

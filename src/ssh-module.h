@@ -505,6 +505,10 @@ DLLLOCAL int ssh_sftp_session_clear_transfer_info(const QoreObject* sftp_obj, Ex
 #define SSH_LOG_TEXT_BYTES 1024
 //! Returns a value from a client for a log message; see SshServer::formatLogValue()
 DLLLOCAL std::string ssh_log_value(const std::string& value, size_t max_bytes = SSH_LOG_TEXT_BYTES);
+//! Returns a value with all of its bytes for a log message
+DLLLOCAL std::string ssh_log_value(const QoreString& value, size_t max_bytes = SSH_LOG_TEXT_BYTES);
+//! A C string ends at the first zero byte of a value: give the string itself
+std::string ssh_log_value(const char* value, size_t max_bytes = SSH_LOG_TEXT_BYTES) = delete;
 //! the values that a login decision or a factory result gives for an SFTP session
 struct SshSftpValues {
     //! true if a root directory is given

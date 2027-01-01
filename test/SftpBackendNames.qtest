@@ -16,7 +16,7 @@
 %allow-weak-references
 %exec-class SftpBackendNamesTest
 
-#! The names that a backend gives for an answer get to the client as they are, or not at all
+#! Names with a zero byte are not shortened: those of a backend do not get to the client, and the log has every byte
 class SftpBackendNamesTest inherits QUnit::Test {
     private {
         TmpDir tmp();
@@ -40,6 +40,8 @@ class SftpBackendNamesTest inherits QUnit::Test {
         addTestCase("entries that are weak references", \testWeakEntries());
         addTestCase("target of a link", \testLinkTarget());
         addTestCase("path of a REALPATH answer", \testRealPath());
+        addTestCase("principal in the log", \testPrincipal());
+        addTestCase("names of a login decision", \testLoginDecision());
         set_return_value(main());
     }
 
@@ -108,9 +110,67 @@ class SftpBackendNamesTest inherits QUnit::Test {
             request(new NamesBackend({"path": "/dir"}), ((RealPath, "/file"),)));
     }
 
+    testPrincipal() {
+        RecordingLoggerInterface logger();
+        request(new NamesBackend({}), ((RealPath, "/"),), logger, "alice\0 or not");
+        assertEq(1, (map True, logger.events, $1.message.startsWith("SshServer dispatchSftpSession session_id=")
+            && $1.message =~ / principal="alice\\x00 or not"$/).size());
+    }
+
+    testLoginDecision() {
+        # a name is compared with all of its bytes
+        foreach hash<auto> row in ((
+            {"mode": "subsystem-only", "allowed": "sftp"},
+            {"mode": "subsystem-only\0 or not", "allowed": "sftp",
+                "message": "the session command policy does not allow subsystem execution"},
+            {"mode": "subsystem-only", "allowed": "sftp\0 or not",
+                "message": "the requested subsystem is not allowed"},
+        )) {
+            hash<SshCommandResult> result = requestSubsystem(<SshAuthDecision>{
+                "accepted": True,
+                "principal": "alice",
+                "command_policy": {"mode": row.mode, "allowed_subsystems": (row.allowed,)},
+            });
+            assertEq(!row.message, result.accepted, sprintf("%y", row));
+            assertEq(row.message, result.message, sprintf("%y", row));
+        }
+
+        assertThrows("SSHAUTHCONTEXT-ARG-ERROR", "unsupported auth method .*password", \requestSubsystem(),
+            (<SshAuthDecision>{"accepted": False, "allowed_auth_methods": ("password\0 or not",)},));
+    }
+
+    #! lets a client ask for the SFTP subsystem, and returns the answer of the server
+    private hash<SshCommandResult> requestSubsystem(hash<SshAuthDecision> decision) {
+        string base = tmp.path + "/" + get_random_string(12);
+        File f();
+        f.open2(base + ".in", O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.close();
+        SshServer server = createServer(new RecordingLoggerInterface(), decision);
+        server.start();
+        int port = server.getStatus().listeners[0].bound_port;
+        Counter client(1);
+        # the client ends with its connection
+        on_exit {
+            server.stop();
+            client.waitForZero();
+        }
+        background startClient(port, base, client);
+        *SshSession session = server.acceptSession(15000);
+        if (!session) {
+            throw "TEST-ERROR", "the client did not connect";
+        }
+        on_exit session.disconnect();
+        server.authenticateSession(session, 15000);
+        *hash<SshCommandResult> result = server.dispatchCommandSession(session, 15000);
+        if (!result) {
+            throw "TEST-ERROR", "the client did not ask for the subsystem";
+        }
+        return result;
+    }
+
     #! sends requests to a server with the backend given, and returns an answer for each one
     private list<hash<auto>> request(NamesBackend backend, list<list<auto>> requests,
-            LoggerInterface logger = new RecordingLoggerInterface()) {
+            LoggerInterface logger = new RecordingLoggerInterface(), string principal = "alice") {
         # INIT with version 3
         binary data = packet(Init, 3.encodeMsb(4));
         foreach list<auto> req in (requests) {
@@ -122,32 +182,12 @@ class SftpBackendNamesTest inherits QUnit::Test {
         f.write(data);
         f.close();
 
-        SshServer server(<SshServerConfig>{
-            "name": "names",
-            "listeners": (
-                <SshListenerConfig>{
-                    "name": "main",
-                    "bind_address": "127.0.0.1",
-                    "port": 0,
-                    "host_keys": (get_script_dir() + "/data/ssh_host_ed25519_key",),
-                    "enabled_auth_methods": ("none",),
-                    "allow_command_service": False,
-                    "allow_sftp_service": True,
-                },
-            ),
-            "logger": logger,
-            "auth_callback": hash<SshAuthDecision> sub (hash<SshAuthContextInfo> ctx) {
-                return <SshAuthDecision>{
-                    "accepted": True,
-                    "principal": ctx.username,
-                    "command_policy": {"mode": "subsystem-only", "allowed_subsystems": ("sftp",)},
-                    "sftp_policy": {"mode": "enabled"},
-                };
-            },
-            "sftp_factory_callback": *hash<auto> sub (hash<SftpSessionInfo> info) {
-                return {"backend": backend};
-            },
-        });
+        SshServer server = createServer(logger, <SshAuthDecision>{
+            "accepted": True,
+            "principal": principal,
+            "command_policy": {"mode": "subsystem-only", "allowed_subsystems": ("sftp",)},
+            "sftp_policy": {"mode": "enabled"},
+        }, backend);
         server.start();
         int port = server.getStatus().listeners[0].bound_port;
         Counter client(1);
@@ -177,6 +217,34 @@ class SftpBackendNamesTest inherits QUnit::Test {
         assertEq(Version, answers[0].type);
         assertEq(requests.size() + 1, answers.size());
         return cast<list<hash<auto>>>(answers[1..]);
+    }
+
+    private static SshServer createServer(LoggerInterface logger, hash<SshAuthDecision> decision,
+            *NamesBackend backend) {
+        return new SshServer(<SshServerConfig>{
+            "name": "names",
+            "listeners": (
+                <SshListenerConfig>{
+                    "name": "main",
+                    "bind_address": "127.0.0.1",
+                    "port": 0,
+                    "host_keys": (get_script_dir() + "/data/ssh_host_ed25519_key",),
+                    "enabled_auth_methods": ("none",),
+                    "allow_command_service": False,
+                    "allow_sftp_service": True,
+                },
+            ),
+            "logger": logger,
+            "auth_callback": hash<SshAuthDecision> sub (hash<SshAuthContextInfo> ctx) {
+                return decision;
+            },
+            "command_callback": hash<SshCommandResult> sub (hash<SshCommandRequest> req) {
+                return <SshCommandResult>{"accepted": True, "exit_status": 0};
+            },
+            "sftp_factory_callback": *hash<auto> sub (hash<SftpSessionInfo> info) {
+                return {"backend": backend};
+            },
+        });
     }
 
     private startClient(int port, string base, Counter client) {

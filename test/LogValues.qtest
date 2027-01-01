@@ -101,6 +101,9 @@ class LogValuesTest inherits QUnit::Test {
         assertEq("a山", Qore::Ssh::SshServer::formatLogValue("a山", 4));
         assertEq("...(1 bytes)", Qore::Ssh::SshServer::formatLogValue("a", 0));
         assertEq("...(1 bytes)", Qore::Ssh::SshServer::formatLogValue("a", -1));
+        # a value does not end at a zero byte
+        assertEq("a\\x00b", Qore::Ssh::SshServer::formatLogValue("a\0b"));
+        assertEq("a\\x00...(3 bytes)", Qore::Ssh::SshServer::formatLogValue("a\0b", 2));
     }
 
     testLogin() {
@@ -165,6 +168,17 @@ class LogValuesTest inherits QUnit::Test {
             "size": 1,
         });
         checkMessages(logger, "evaluateSftpTransferRequest path=\"/in/a b %s\" allowed=", 1);
+
+        # a value has all of its bytes
+        hash<Qore::Ssh::SftpTransferDecision> decision = server.evaluateSftpTransferRequest(sftp,
+            <Qore::Ssh::SftpTransferRequest>{
+                "session_info": info,
+                "operation": "upload",
+                "path": "/in/a\0b",
+                "size": 1,
+            });
+        assertFalse(decision.allowed);
+        checkMessages(logger, "evaluateSftpTransferRequest path=/in/a\\x00b allowed=false", 1);
     }
 
     testSession() {

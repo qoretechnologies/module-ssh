@@ -1034,6 +1034,10 @@ std::string ssh_log_value(const std::string& value, size_t max_bytes) {
     return rv;
 }
 
+std::string ssh_log_value(const QoreString& value, size_t max_bytes) {
+    return ssh_log_value(ssh_get_string(value), max_bytes);
+}
+
 void ssh_log_message(QoreObject* logger, int level, const std::string& msg) {
     if (!logger) {
         return;

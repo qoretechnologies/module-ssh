@@ -99,6 +99,11 @@ static int ssh_key_check_passphrase(const QoreStringNode* passphrase, ExceptionS
     return passphrase ? ssh_check_string(ssh_get_string(*passphrase), "SSHKEY-ARG-ERROR", "the passphrase", xsink) : 0;
 }
 
+// the library gets a path as a C string
+static int ssh_key_check_path(const QoreStringNode* path, ExceptionSink* xsink) {
+    return ssh_check_string(ssh_get_string(*path), "SSHKEY-ARG-ERROR", "the path", xsink);
+}
+
 class SshKeyPriv : public AbstractPrivateData {
 public:
     /** @brief Constructs from an owned ssh_key (takes ownership).
@@ -398,7 +403,7 @@ qclass SshKey [arg=SshKeyPriv* priv; ns=Qore::Ssh; dom=FILESYSTEM; flags=final];
 /** @param path the file path to the private key
     @param passphrase an optional passphrase to decrypt the key
 
-    @throw SSHKEY-ARG-ERROR the passphrase has a zero byte
+    @throw SSHKEY-ARG-ERROR the path or the passphrase has a zero byte
     @throw SSHKEY-IMPORT-ERROR could not import the private key from the given file
 
     @par Example:
@@ -407,7 +412,7 @@ SshKey key("/home/user/.ssh/id_ed25519");
     @endcode
 */
 SshKey::constructor(string path, *string passphrase) [flags=NAMED_ARGS] {
-    if (ssh_key_check_passphrase(passphrase, xsink)) {
+    if (ssh_key_check_path(path, xsink) || ssh_key_check_passphrase(passphrase, xsink)) {
         return;
     }
     if (ssh_key_check_fs_access(path->c_str(), QSEC_READ, xsink)) {
@@ -540,7 +545,7 @@ static SshKey SshKey::generate(int key_type, int bits = 0) [flags=NAMED_ARGS] {
 
     @return a new SshKey containing the imported private key
 
-    @throw SSHKEY-ARG-ERROR the passphrase has a zero byte
+    @throw SSHKEY-ARG-ERROR the path or the passphrase has a zero byte
     @throw SSHKEY-IMPORT-ERROR could not import the private key
 
     @par Example:
@@ -549,7 +554,7 @@ SshKey key = SshKey::readPrivateKeyFile("/home/user/.ssh/id_rsa");
     @endcode
 */
 static SshKey SshKey::readPrivateKeyFile(string path, *string passphrase) [flags=NAMED_ARGS] {
-    if (ssh_key_check_passphrase(passphrase, xsink)) {
+    if (ssh_key_check_path(path, xsink) || ssh_key_check_passphrase(passphrase, xsink)) {
         return QoreValue();
     }
     if (ssh_key_check_fs_access(path->c_str(), QSEC_READ, xsink)) {
@@ -577,6 +582,7 @@ static SshKey SshKey::readPrivateKeyFile(string path, *string passphrase) [flags
 
     @return a new SshKey containing the imported public key
 
+    @throw SSHKEY-ARG-ERROR the path has a zero byte
     @throw SSHKEY-IMPORT-ERROR could not import the public key
 
     @par Example:
@@ -585,6 +591,9 @@ SshKey pub = SshKey::readPublicKeyFile("/home/user/.ssh/id_rsa.pub");
     @endcode
 */
 static SshKey SshKey::readPublicKeyFile(string path) [flags=NAMED_ARGS] {
+    if (ssh_key_check_path(path, xsink)) {
+        return QoreValue();
+    }
     if (ssh_key_check_fs_access(path->c_str(), QSEC_READ, xsink)) {
         return QoreValue();
     }
@@ -770,7 +779,7 @@ string SshKey::getFingerprint(int hash_type = SSH_PUBLICKEY_HASH_SHA256) [flags=
     @param format the output file format (default @c SSH_FILE_FORMAT_DEFAULT;
     also @c SSH_FILE_FORMAT_OPENSSH and @c SSH_FILE_FORMAT_PEM)
 
-    @throw SSHKEY-ARG-ERROR invalid file format, or the passphrase has a zero byte
+    @throw SSHKEY-ARG-ERROR invalid file format, or the path or the passphrase has a zero byte
     @throw SSHKEY-EXPORT-ERROR could not write the key (e.g. public-only key, permission denied)
 
     @par Example:
@@ -780,7 +789,7 @@ key.writePrivateKeyFile("/tmp/id_rsa_encrypted", "my-passphrase");
     @endcode
 */
 nothing SshKey::writePrivateKeyFile(string path, *string passphrase, int format = 0) [flags=NAMED_ARGS] {
-    if (ssh_key_check_passphrase(passphrase, xsink)) {
+    if (ssh_key_check_path(path, xsink) || ssh_key_check_passphrase(passphrase, xsink)) {
         return QoreValue();
     }
     if (!ssh_file_format_valid(format)) {
@@ -797,6 +806,7 @@ nothing SshKey::writePrivateKeyFile(string path, *string passphrase, int format 
 //! Writes the public key to a file
 /** @param path the output file path
 
+    @throw SSHKEY-ARG-ERROR the path has a zero byte
     @throw SSHKEY-EXPORT-ERROR could not write the public key
 
     @par Example:
@@ -805,6 +815,9 @@ key.writePublicKeyFile("/tmp/id_ed25519.pub");
     @endcode
 */
 nothing SshKey::writePublicKeyFile(string path) [flags=NAMED_ARGS] {
+    if (ssh_key_check_path(path, xsink)) {
+        return QoreValue();
+    }
     priv->writePublicKeyFile(path->c_str(), xsink);
 }
 

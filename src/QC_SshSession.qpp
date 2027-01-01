@@ -80,7 +80,7 @@ static int ssh_auth_methods_from_list(const QoreListNode* methods, ExceptionSink
             return 0;
         }
 
-        std::string m = method_str->c_str();
+        std::string m = ssh_get_string(**method_str);
         if (m == "none") {
             rv |= SSH_AUTH_METHOD_NONE;
         } else if (m == "password") {
@@ -95,7 +95,7 @@ static int ssh_auth_methods_from_list(const QoreListNode* methods, ExceptionSink
             rv |= SSH_AUTH_METHOD_GSSAPI_MIC;
         } else {
             xsink->raiseException("SSHAUTHCONTEXT-ARG-ERROR",
-                "unsupported auth method \"%s\"", m.c_str());
+                "unsupported auth method \"%s\"", ssh_log_value(m).c_str());
             return 0;
         }
     }
@@ -233,8 +233,8 @@ static bool ssh_policy_mode_enabled(const QoreHashNode* policy) {
         return false;
     }
 
-    std::string mode_str = mode_str_node->c_str();
-    return mode_str != "disabled";
+    // "disabled" with a zero byte and other text after it disables the session, too
+    return strcmp(mode_str_node->c_str(), "disabled");
 }
 
 static bool ssh_policy_mode_read_only(const QoreHashNode* policy) {
@@ -245,6 +245,7 @@ static bool ssh_policy_mode_read_only(const QoreHashNode* policy) {
     QoreValue mode = policy->getKeyValue("mode");
     if (mode.getType() == NT_STRING) {
         QoreStringValueHelper mode_str(mode);
+        // "read-only" with a zero byte and other text after it is read-only, too
         if (!strcmp(mode_str->c_str(), "read-only")) {
             return true;
         }
@@ -260,7 +261,7 @@ static std::string ssh_get_info_string(const QoreHashNode* h, const char* key) {
         return std::string();
     }
     QoreStringValueHelper str(v);
-    return str->c_str();
+    return ssh_get_string(**str);
 }
 
 class SshAuthContextPriv : public AbstractPrivateData {
