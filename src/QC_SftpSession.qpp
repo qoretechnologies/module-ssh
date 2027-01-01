@@ -90,25 +90,6 @@ static void ssh_sftp_validate_backend(const QoreObject* backend, const char* err
     }
 }
 
-static void ssh_sftp_log_message(QoreObject* logger, int level, const std::string& msg) {
-    if (!logger) {
-        return;
-    }
-
-    ExceptionSink xsink;
-    const QoreMethod* m = logger->getClass()->findMethod("logArgs");
-    if (!m) {
-        return;
-    }
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
-    args->push(level, &xsink);
-    args->push(new QoreStringNode(msg.c_str()), &xsink);
-    if (xsink) {
-        return;
-    }
-    ValueHolder rv(logger->evalMethod(*m, *args, &xsink), &xsink);
-}
-
 static int ssh_sftp_check_fs_access(const std::string& path, int mode, ExceptionSink* xsink) {
     if (path.empty()) {
         return 0;
@@ -1054,7 +1035,7 @@ public:
         }
 
         std::ostringstream os;
-        os << "SftpSession sent name request_id=" << request_id << " path=" << name;
+        os << "SftpSession sent name request_id=" << request_id << " path=" << ssh_log_value(name);
         logInfo(os.str());
         return 0;
     }
@@ -1395,7 +1376,7 @@ public:
     }
 
     int handleBackendOpenDir(int request_id, const std::string& normalized_path, ExceptionSink* xsink) {
-        logDetail("SFTP opendir path=" + normalized_path);
+        logDetail("SFTP opendir path=" + ssh_log_value(normalized_path));
         ReferenceHolder<QoreHashNode> typed_backend_req(new QoreHashNode(hashdeclSftpPathRequest, xsink), xsink);
         typed_backend_req->setKeyValue("session_info", getInfo(xsink), xsink);
         typed_backend_req->setKeyValue("path", new QoreStringNode(normalized_path.c_str()), xsink);
@@ -1434,7 +1415,7 @@ public:
     }
 
     int handleBackendReadDir(int request_id, const std::string& handle, ExceptionSink* xsink) {
-        logDebug("SFTP readdir handle=" + handle);
+        logDebug("SFTP readdir handle=" + ssh_log_value(handle));
         constexpr size_t page_size = 64;
         QoreListNode* copied_entries = nullptr;
         size_t offset = 0;
@@ -1464,7 +1445,7 @@ public:
     }
 
     int handleBackendOpenRead(int request_id, const std::string& normalized_path, uint32_t pflags, ExceptionSink* xsink) {
-        logDetail("SFTP open-read path=" + normalized_path);
+        logDetail("SFTP open-read path=" + ssh_log_value(normalized_path));
         if (!(pflags & SSH_FXF_READ) || (pflags & (SSH_FXF_WRITE | SSH_FXF_APPEND | SSH_FXF_CREAT | SSH_FXF_TRUNC
                 | SSH_FXF_EXCL))) {
             return sendStatus(request_id, SSH_FX_PERMISSION_DENIED, "write access is not supported", "en", xsink);
@@ -1540,7 +1521,7 @@ public:
     }
 
     int handleBackendOpenWrite(int request_id, const std::string& normalized_path, uint32_t pflags, ExceptionSink* xsink) {
-        logDetail("SFTP open-write path=" + normalized_path);
+        logDetail("SFTP open-write path=" + ssh_log_value(normalized_path));
         if (!(pflags & SSH_FXF_WRITE)) {
             return sendStatus(request_id, SSH_FX_PERMISSION_DENIED, "write access was requested without write flags", "en",
                 xsink);
@@ -1588,7 +1569,7 @@ public:
     }
 
     int handleBackendRead(int request_id, const std::string& handle, uint64_t offset, uint32_t length, ExceptionSink* xsink) {
-        logDebug("SFTP read handle=" + handle + " offset=" + std::to_string(offset) + " length=" + std::to_string(length));
+        logDebug("SFTP read handle=" + ssh_log_value(handle) + " offset=" + std::to_string(offset) + " length=" + std::to_string(length));
         std::string chunk;
         bool eof = false;
         bool invalid = false;
@@ -1704,14 +1685,14 @@ public:
         ExceptionSink cleanup;
         abandonBackendFileState(*state, &cleanup);
         if (cleanup) {
-            logWarn("backend abortWrite failed for " + state->path);
+            logWarn("backend abortWrite failed for " + ssh_log_value(state->path));
             cleanup.clear();
         }
     }
 
     int handleBackendWrite(int request_id, const std::string& handle, uint64_t offset, const std::string& data,
             ExceptionSink* xsink) {
-        logDebug("SFTP write handle=" + handle + " offset=" + std::to_string(offset) + " length=" + std::to_string(data.size()));
+        logDebug("SFTP write handle=" + ssh_log_value(handle) + " offset=" + std::to_string(offset) + " length=" + std::to_string(data.size()));
         bool acknowledged = false;
         ON_BLOCK_EXIT([&]() {
             if (!acknowledged) {
@@ -1851,7 +1832,7 @@ public:
                 ExceptionSink cleanup;
                 abandonBackendFileState(state, &cleanup);
                 if (cleanup) {
-                    logWarn("backend abortWrite failed after close error for " + state.path);
+                    logWarn("backend abortWrite failed after close error for " + ssh_log_value(state.path));
                     cleanup.clear();
                 }
             }
@@ -1919,7 +1900,7 @@ public:
         }
         if (file_state) {
             logDetail("SFTP " + std::string(file_state->write_mode ? "close-write" : "close-read")
-                + " path=" + file_state->path);
+                + " path=" + ssh_log_value(file_state->path));
             if (finalizeBackendFileState(*file_state, true, request_id, xsink)) {
                 if (*xsink) {
                     return -1;
@@ -1932,7 +1913,7 @@ public:
     }
 
     int handleBackendFstat(int request_id, const std::string& handle, ExceptionSink* xsink) {
-        logDetail("SFTP fstat handle=" + handle);
+        logDetail("SFTP fstat handle=" + ssh_log_value(handle));
         QoreHashNode* copied_metadata = nullptr;
         bool invalid = false;
         {
@@ -1987,7 +1968,7 @@ public:
 
     int handleBackendFsetstat(int request_id, const std::string& handle,
             const unsigned char* attrs_ptr, size_t attrs_size, size_t attrs_offset, ExceptionSink* xsink) {
-        logDetail("SFTP fsetstat handle=" + handle);
+        logDetail("SFTP fsetstat handle=" + ssh_log_value(handle));
         std::string path;
         bool invalid = false;
         {
@@ -2030,7 +2011,7 @@ public:
 
     int handleBackendSetstat(int request_id, const std::string& normalized_path,
             const unsigned char* attrs_ptr, size_t attrs_size, size_t attrs_offset, ExceptionSink* xsink) {
-        logDetail("SFTP setstat path=" + normalized_path);
+        logDetail("SFTP setstat path=" + ssh_log_value(normalized_path));
         if (!backendHasMethod("setstat")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "setstat is not supported", "en", xsink);
         }
@@ -2057,7 +2038,7 @@ public:
     int handleBackendPathOperation(const char* method, int request_id, const std::string& normalized_path,
             const char* operation, const char* unsupported_message, const char* success_message, bool path_not_found,
             ExceptionSink* xsink) {
-        logDetail("SFTP " + std::string(operation) + " path=" + normalized_path);
+        logDetail("SFTP " + std::string(operation) + " path=" + ssh_log_value(normalized_path));
         if (!backendHasMethod(method)) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, unsupported_message, "en", xsink);
         }
@@ -2086,7 +2067,7 @@ public:
 
     int handleBackendRename(int request_id, const std::string& normalized_path, const std::string& target_path,
             ExceptionSink* xsink) {
-        logDetail("SFTP rename path=" + normalized_path + " target=" + target_path);
+        logDetail("SFTP rename path=" + ssh_log_value(normalized_path) + " target=" + ssh_log_value(target_path));
         if (!backendHasMethod("rename")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "rename is not supported", "en", xsink);
         }
@@ -2115,7 +2096,7 @@ public:
 
     int handleBackendSymlink(int request_id, const std::string& link_path, const std::string& target_path,
             ExceptionSink* xsink) {
-        logDetail("SFTP symlink link=" + link_path + " target=" + target_path);
+        logDetail("SFTP symlink link=" + ssh_log_value(link_path) + " target=" + ssh_log_value(target_path));
         if (!backendHasMethod("symlink")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "symlink is not supported", "en", xsink);
         }
@@ -2143,7 +2124,7 @@ public:
     }
 
     int handleBackendReadlink(int request_id, const std::string& normalized_path, ExceptionSink* xsink) {
-        logDetail("SFTP readlink path=" + normalized_path);
+        logDetail("SFTP readlink path=" + ssh_log_value(normalized_path));
         if (!backendHasMethod("readlink")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "readlink is not supported", "en", xsink);
         }
@@ -2205,7 +2186,7 @@ public:
     }
 
     int handleBackendStatvfs(int request_id, const std::string& normalized_path, ExceptionSink* xsink) {
-        logDetail("SFTP statvfs path=" + normalized_path);
+        logDetail("SFTP statvfs path=" + ssh_log_value(normalized_path));
         if (!backendHasMethod("statvfs")) {
             return sendStatus(request_id, SSH_FX_OP_UNSUPPORTED, "statvfs is not supported", "en", xsink);
         }
@@ -3266,7 +3247,7 @@ public:
 
         {
             std::ostringstream os;
-            os << "SftpSession submit path=" << normalized_path;
+            os << "SftpSession submit path=" << ssh_log_value(normalized_path);
             logInfo(os.str());
         }
 
@@ -3348,7 +3329,7 @@ public:
 
         {
             std::ostringstream os;
-            os << "SftpSession retrieve path=" << normalized_path;
+            os << "SftpSession retrieve path=" << ssh_log_value(normalized_path);
             logInfo(os.str());
         }
 
@@ -3431,7 +3412,7 @@ public:
 
         {
             std::ostringstream os;
-            os << "SftpSession completeRetrieve path=" << normalized_path;
+            os << "SftpSession completeRetrieve path=" << ssh_log_value(normalized_path);
             std::string completion_mode;
             if (!ssh_sftp_get_hash_string(*typed_req, "completion_mode", completion_mode)) {
                 QoreCheckedValueHolder metadata_holder(xsink);
@@ -3445,7 +3426,7 @@ public:
                 }
             }
             if (!completion_mode.empty()) {
-                os << " completion_mode=" << completion_mode;
+                os << " completion_mode=" << ssh_log_value(completion_mode);
             }
             logInfo(os.str());
         }
@@ -3625,7 +3606,7 @@ public:
                     bool has_err = false;
                     if (err.getType() == NT_STRING) {
                         QoreStringValueHelper str(err);
-                        msg += str->c_str();
+                        msg += ssh_log_value(str->c_str());
                         has_err = true;
                     }
                     if (desc.getType() == NT_STRING) {
@@ -3633,7 +3614,7 @@ public:
                         if (has_err) {
                             msg += ": ";
                         }
-                        msg += str->c_str();
+                        msg += ssh_log_value(str->c_str());
                     }
                 }
                 logWarn(msg);
@@ -4107,7 +4088,7 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_DETAIL, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_DETAIL, msg);
     }
 
     void logInfo(const std::string& msg) const {
@@ -4115,7 +4096,7 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_INFO, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_INFO, msg);
     }
 
     void logWarn(const std::string& msg) const {
@@ -4123,7 +4104,7 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_WARN, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_WARN, msg);
     }
 
     void logDebug(const std::string& msg) const {
@@ -4131,7 +4112,7 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_DEBUG, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_DEBUG, msg);
     }
 
     void logError(const std::string& msg) const {
@@ -4139,7 +4120,7 @@ private:
         if (!lh) {
             return;
         }
-        ssh_sftp_log_message(*lh, QORE_LOG_LEVEL_ERROR, msg);
+        ssh_log_message(*lh, QORE_LOG_LEVEL_ERROR, msg);
     }
 
     QoreHashNode* info;

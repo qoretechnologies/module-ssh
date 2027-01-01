@@ -1,5 +1,10 @@
 /** @page sshreleasenotes Release Notes
 
+    @section sshv110 Ssh Module Version 1.1.0
+    - values from the client are escaped in log messages, and a value that has a space, a quote or \c "=" is put in
+      quotes; see @ref Qore::Ssh::SshServer::formatLogValue() "SshServer::formatLogValue()", which applications can use
+      for their own messages
+
     @section sshv100 Ssh Module Version 1.0.0
     - initial release
     - each entry of a listener's list of allowed or denied client addresses must be an IPv4 or IPv6 address or a range in

@@ -257,22 +257,6 @@ static bool ssh_get_hash_string(const QoreHashNode* h, const char* key, std::str
     return true;
 }
 
-static void ssh_log_message(QoreObject* logger, int level, const std::string& msg) {
-    if (!logger) {
-        return;
-    }
-
-    ExceptionSink xsink;
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
-    args->push(level, &xsink);
-    args->push(new QoreStringNode(msg.c_str()), &xsink);
-    if (xsink) {
-        return;
-    }
-
-    ValueHolder rv(logger->evalMethod("logArgs", *args, &xsink), &xsink);
-}
-
 static bool ssh_string_in_list(const QoreListNode* l, const char* value) {
     if (!l || !value || !*value) {
         return false;
@@ -2983,6 +2967,41 @@ SshServer::destructor() {
     priv->deref();
 }
 
+//! Returns a value that a client sent in the form for a log message
+/** The module writes every name, path, command and handle from a client in this form in its log messages.  A value
+    cannot start a new line or look like another field of the message, and printable characters of every language stay
+    readable:
+    - control characters, line separators, characters that change the direction of the text and characters that are not
+      visible, such as a zero width space, are escaped (\c "\n", \c "\x1b", \c "\u202e", \c "\u200b"), as are bytes that are
+      not valid UTF-8, and a backslash or quote gets a backslash
+    - a value that is empty or has a space, a quote or \c "=" is put in quotes
+    - a longer value is cut, and its size in bytes follows
+
+    @par Example:
+    @code{.py}
+logger.warn("%s", sprintf("rejected user %s", SshServer::formatLogValue(ctx.username)));
+    @endcode
+
+    @param value the value
+    @param max_bytes the longest part of the value that is returned, in bytes of UTF-8 before the escapes; a
+    negative number is taken as 0
+
+    @return the value for a log message
+ */
+static string SshServer::formatLogValue(string value, int max_bytes = 256) [flags=CONSTANT] {
+    // bytes that cannot be converted are escaped
+    ExceptionSink conversion;
+    TempEncodingHelper str(value, QCS_UTF8, &conversion);
+    const QoreString* s = value;
+    if (conversion) {
+        conversion.clear();
+    } else {
+        s = *str;
+    }
+    return new QoreStringNode(ssh_log_value(std::string(s->c_str(), s->strlen()),
+        max_bytes > 0 ? static_cast<size_t>(max_bytes) : 0), QCS_UTF8);
+}
+
 //! Starts the SSH server
 /** Starts configured listeners using libssh and marks the server as running.
 
@@ -3251,7 +3270,7 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     std::ostringstream msg;
     msg << "SshServer dispatchCommandSession session_id="
         << session_id->c_str()
-        << " command=" << command_name->c_str()
+        << " command=" << ssh_log_value(command_name->c_str())
         << " accepted=" << (result->getKeyValue("accepted").getAsBool() ? "true" : "false");
     priv->logInfo(msg.str());
     return result.release();
@@ -3300,7 +3319,7 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     QoreStringValueHelper principal(updated_info->getKeyValue("principal"));
     msg << "SshServer dispatchSftpSession session_id="
         << session_id->c_str()
-        << " principal=" << principal->c_str();
+        << " principal=" << ssh_log_value(principal->c_str(), SSH_LOG_NAME_BYTES);
     priv->logInfo(msg.str());
     return sftp_holder.release();
 }
@@ -3357,7 +3376,7 @@ hash<SftpTransferDecision> SshServer::evaluateSftpTransferRequest(SftpSession sf
     std::ostringstream msg;
     QoreStringValueHelper path(request->getKeyValue("path"));
     msg << "SshServer evaluateSftpTransferRequest path="
-        << path->c_str()
+        << ssh_log_value(path->c_str())
         << " allowed=" << (allowed ? "true" : "false");
     priv->logInfo(msg.str());
     return final_decision.release();

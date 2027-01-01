@@ -23,7 +23,7 @@
 */
 
 %requires qore >= 3.0
-%requires ssh
+%requires ssh >= 1.1
 %requires json
 %requires(reexport) DataProvider
 %requires(reexport) Logger
@@ -37,7 +37,7 @@ public const SftpServerWhiteLogo = File::readTextFile(get_script_dir() + "/gener
 }
 
 module SftpServerDataProvider {
-    version = "0.1";
+    version = "0.2";
     desc = "virtual SFTP filesystem and atomic exchange helpers for the Ssh module";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -385,6 +385,9 @@ module SftpServerDataProvider {
 */
 
 /** @page sftpserverdataproviderreleasenotes SftpServerDataProvider Release Notes
+
+    @section sftpserverdataproviderv02 SftpServerDataProvider Module Version 0.2
+    - values from the client are escaped in log messages
 
     @section sftpserverdataproviderv01 SftpServerDataProvider Module Version 0.1
     - initial release

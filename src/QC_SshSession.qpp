@@ -219,22 +219,6 @@ static void ssh_session_validate_logger(const QoreObject* logger, const char* er
     }
 }
 
-static void ssh_session_log_message(QoreObject* logger, int level, const std::string& msg) {
-    if (!logger) {
-        return;
-    }
-
-    ExceptionSink xsink;
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
-    args->push(level, &xsink);
-    args->push(new QoreStringNode(msg.c_str()), &xsink);
-    if (xsink) {
-        return;
-    }
-
-    ValueHolder rv(logger->evalMethod("logArgs", *args, &xsink), &xsink);
-}
-
 static bool ssh_policy_mode_enabled(const QoreHashNode* policy) {
     if (!policy) {
         return false;
@@ -433,7 +417,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_DETAIL, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_DETAIL, msg_text ? std::string(msg_text) : std::string());
     }
 
     void logInfo(const char* msg_text) const {
@@ -441,7 +425,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_INFO, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_INFO, msg_text ? std::string(msg_text) : std::string());
     }
 
     void logWarn(const char* msg_text) const {
@@ -449,7 +433,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_WARN, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_WARN, msg_text ? std::string(msg_text) : std::string());
     }
 
     void logDebug(const char* msg_text) const {
@@ -457,7 +441,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_DEBUG, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_DEBUG, msg_text ? std::string(msg_text) : std::string());
     }
 
     void logError(const char* msg_text) const {
@@ -465,7 +449,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_ERROR, msg_text ? std::string(msg_text) : std::string());
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_ERROR, msg_text ? std::string(msg_text) : std::string());
     }
 };
 
@@ -1492,7 +1476,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_DETAIL, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_DETAIL, msg_text);
     }
 
     void logInfo(const std::string& msg_text) const {
@@ -1500,7 +1484,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_INFO, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_INFO, msg_text);
     }
 
     void logWarn(const std::string& msg_text) const {
@@ -1508,7 +1492,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_WARN, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_WARN, msg_text);
     }
 
     void logDebug(const std::string& msg_text) const {
@@ -1516,7 +1500,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_DEBUG, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_DEBUG, msg_text);
     }
 
     void logError(const std::string& msg_text) const {
@@ -1524,7 +1508,7 @@ private:
         if (!logger_holder) {
             return;
         }
-        ssh_session_log_message(*logger_holder, QORE_LOG_LEVEL_ERROR, msg_text);
+        ssh_log_message(*logger_holder, QORE_LOG_LEVEL_ERROR, msg_text);
     }
 };
 

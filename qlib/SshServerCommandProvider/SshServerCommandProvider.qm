@@ -25,11 +25,11 @@
 %requires qore >= 2.3
 %modern
 
-%requires(reexport) ssh
+%requires(reexport) ssh >= 1.1
 %requires(reexport) Logger
 
 module SshServerCommandProvider {
-    version = "0.1";
+    version = "0.2";
     desc = "generic virtual command-service helpers for SSH server command virtualization";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -111,6 +111,9 @@ module SshServerCommandProvider {
 */
 
 /** @page sshservercommandproviderreleasenotes SshServerCommandProvider Release Notes
+
+    @section sshservercommandproviderv02 SshServerCommandProvider Module Version 0.2
+    - values from the client are escaped in log messages
 
     @section sshservercommandproviderv01 SshServerCommandProvider Module Version 0.1
     - initial release
@@ -524,12 +527,14 @@ public namespace SshServerCommandProvider {
                 };
             }
 
-            string request_name = subsystem ? sprintf("subsystem:%s", subsystem) : req.command;
+            string log_name = subsystem
+                ? "subsystem:" + Qore::Ssh::SshServer::formatLogValue(subsystem)
+                : Qore::Ssh::SshServer::formatLogValue(req.command, 1024);
             if (final_result.accepted) {
-                logInfo(sprintf("virtual command request handled: %s", request_name));
+                logInfo(sprintf("virtual command request handled: %s", log_name));
             } else {
-                logWarn(sprintf("virtual command request rejected: %s: %s", request_name,
-                    final_result.message ?? "request rejected"));
+                logWarn(sprintf("virtual command request rejected: %s: %s", log_name,
+                    Qore::Ssh::SshServer::formatLogValue(final_result.message ?? "request rejected", 1024)));
             }
             return final_result;
         }
@@ -688,7 +693,7 @@ public namespace SshServerCommandProvider {
             }
             if (current_logger) {
                 try {
-                    current_logger.info(msg);
+                    current_logger.info("%s", msg);
                 } catch (auto e) {
                 }
             }
@@ -703,7 +708,7 @@ public namespace SshServerCommandProvider {
             }
             if (current_logger) {
                 try {
-                    current_logger.warn(msg);
+                    current_logger.warn("%s", msg);
                 } catch (auto e) {
                 }
             }
@@ -718,7 +723,7 @@ public namespace SshServerCommandProvider {
             }
             if (current_logger) {
                 try {
-                    current_logger.debug(msg);
+                    current_logger.debug("%s", msg);
                 } catch (auto e) {
                 }
             }

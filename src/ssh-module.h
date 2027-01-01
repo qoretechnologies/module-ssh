@@ -481,6 +481,14 @@ DLLLOCAL int ssh_sftp_session_apply_factory_result(const QoreObject* sftp_obj, c
 DLLLOCAL int ssh_sftp_session_apply_transfer_info(const QoreObject* sftp_obj, const QoreHashNode* transfer_info,
     ExceptionSink* xsink);
 DLLLOCAL int ssh_sftp_session_clear_transfer_info(const QoreObject* sftp_obj, ExceptionSink* xsink);
+//! the longest name from a client in a log message, in bytes
+#define SSH_LOG_NAME_BYTES 256
+//! the longest path, command or error text from a client in a log message, in bytes
+#define SSH_LOG_TEXT_BYTES 1024
+//! Returns a value from a client for a log message; see SshServer::formatLogValue()
+DLLLOCAL std::string ssh_log_value(const std::string& value, size_t max_bytes = SSH_LOG_TEXT_BYTES);
+//! Logs a message with a logger object; the message is not a format string
+DLLLOCAL void ssh_log_message(QoreObject* logger, int level, const std::string& msg);
 DLLLOCAL int ssh_session_send_banner(const QoreObject* session_obj, const std::string& banner, ExceptionSink* xsink);
 //! Binds a live SshSession to the server's active-session registry so it deterministically
 //! unregisters itself on disconnect (see SshActiveSessionRegistry).
