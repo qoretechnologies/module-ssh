@@ -1,5 +1,6 @@
 qore-ssh-module (1.0.0~git20260928.1-0qore1~ubuntu26.04) resolute; urgency=medium
 
+  * Build with qore-msgpack-module and qore-xml-module for DataProvider.
   * Package native SSH server/key bindings, four source/compiled user modules,
     metadata, resources/translations, docs, examples and debug symbols.
   * Add installed runtime/compiler qualification and real OpenSSH client tests.

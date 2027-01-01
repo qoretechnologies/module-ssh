@@ -23,6 +23,8 @@ BuildRequires: make
 BuildRequires: gcc-c++
 BuildRequires: pkgconfig(libssh) >= 0.11
 BuildRequires: qore-devel >= 3.0.0~
+BuildRequires: qore-msgpack-module
+BuildRequires: qore-xml-module
 BuildRequires: qore-rpm-macros >= 3.0.0~
 BuildRequires: python3
 %if %{with tests}
@@ -111,6 +113,7 @@ qore-data-provider-i18n --no-color --check-source-tree --require-standard-locale
 %endif
 %changelog
 * Fri Jan 01 2027 David Nichols <david@qore.org> - 1.1.1-1
+- Build with qore-msgpack-module and qore-xml-module for DataProvider.
 - Write log values of each encoding in UTF-8.
 - Check the source of a local file transfer before anything is made for the target.
 

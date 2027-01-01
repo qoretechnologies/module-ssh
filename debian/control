@@ -10,6 +10,8 @@ Build-Depends: debhelper-compat (= 13),
                qore-sqlite3-module <!nocheck>,
                libqore-dev (>= 3.0.0~),
                qore (>= 3.0.0~),
+               qore-msgpack-module,
+               qore-xml-module,
                qore-misc-tools (>= 3.0.0~) <!nocheck>,
                python3
 Build-Depends-Indep: doxygen <!nodoc>
