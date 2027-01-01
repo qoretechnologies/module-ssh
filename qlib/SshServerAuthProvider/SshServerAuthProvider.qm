@@ -337,7 +337,7 @@ public namespace SshServerAuthProvider {
                 }
             } catch (hash<ExceptionInfo> ex) {
                 logWarn(sprintf("ssh auth error method=%s username=%s: %s: %s (rejecting, fail-closed)",
-                    ctx.auth_method, logName(ctx.username), ex.err, logText(ex.desc)));
+                    ctx.auth_method, logName(ctx.username), logText(ex.err), logText(ex.desc)));
                 return makeRejectedDecision(
                     sprintf("authentication failed: %s", ex.err), NOTHING, ctx.username);
             }

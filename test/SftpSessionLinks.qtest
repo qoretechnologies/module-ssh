@@ -36,6 +36,9 @@ class SftpSessionLinksTest inherits QUnit::Test {
         addTestCase("retrieve below the root directory", \testRetrieve());
         addTestCase("retrieve a path with a link", \testRetrieveLinks());
         addTestCase("the root directory can have links", \testRoot());
+        addTestCase("relative paths", \testRelative());
+        addTestCase("paths that name a directory", \testDirectoryNames());
+        addTestCase("paths with a zero byte", \testZeroByte());
         addTestCase("paths outside the root directory", \testOutside());
         addTestCase("the source of a move is a regular file", \testMoveSource());
         addTestCase("a move in a sandbox needs the right to delete the source", \testMoveAccess());
@@ -153,6 +156,122 @@ class SftpSessionLinksTest inherits QUnit::Test {
         assertThrows("SFTPSESSION-FILESYSTEM-ERROR", \publish(), (root, root, Ways[0], "data"));
     }
 
+    testRelative() {
+        string old = getcwd();
+        on_exit chdir(old);
+        # the working directory, the root directory of the session, and the path of the root directory in the paths
+        foreach hash<auto> row in ((
+            {"cwd": root, "root": root, "path": ""},
+            {"cwd": root, "root": root, "path": "./"},
+            {"cwd": root, "root": ".", "path": ""},
+            {"cwd": root, "root": "/", "path": ""},
+            {"cwd": root + "/dir", "root": "/", "path": "./../", "refused": True},
+            {"cwd": root + "/dir", "root": root, "path": "../", "refused": True},
+            {"cwd": tmp.path, "root": root, "path": "root/"},
+            {"cwd": tmp.path, "root": root, "path": "outside/../root/"},
+            {"cwd": tmp.path, "root": "root", "path": "root/"},
+            {"cwd": tmp.path, "root": "./root/", "path": root + "/"},
+            {"cwd": tmp.path, "root": "/", "path": "root/"},
+        )) {
+            assertEq(0, chdir(row.cwd));
+            string label = sprintf("%y", row);
+            foreach hash<auto> way in (Ways) {
+                if (row.refused) {
+                    # ".." below the root directory
+                    checkRefused("publishLocalFile", \publish(), (row.root, row.path + "dir/file", way, "data"));
+                } else {
+                    publish(row.root, row.path + "dir/file", way, way.name);
+                    assertEq(way.name, ReadOnlyFile::readTextFile(root + "/dir/file"), label);
+                }
+                checkRefused("publishLocalFile", \publish(), (row.root, row.path + "to-outside/file", way, "data"));
+                checkRefused("publishLocalFile", \publish(), (row.root, row.path + "to-inside/file", way, "data"));
+            }
+            if (!row.refused) {
+                retrieve(row.root, row.path + "dir/file", tmp.path + "/target", False);
+                assertEq(Ways.last().name, ReadOnlyFile::readTextFile(tmp.path + "/target"), label);
+            }
+            foreach string path in (("to-outside/file", "file-outside", "file-inside")) {
+                foreach bool move in ((False, True)) {
+                    checkRefused("retrieveLocalFile", \retrieve(),
+                        (row.root, row.path + path, tmp.path + "/target", move));
+                }
+            }
+            assertEq("outside", ReadOnlyFile::readTextFile(outside + "/file"), label);
+        }
+
+        # a path outside the root directory is used as it is
+        assertEq(0, chdir(tmp.path));
+        publish(root, "outside/new", Ways[0], "data");
+        assertEq("data", ReadOnlyFile::readTextFile(outside + "/new"));
+        # a root directory that does not exist is created
+        publish("new-root", "new-root/a/file", Ways[0], "data");
+        assertEq("data", ReadOnlyFile::readTextFile(tmp.path + "/new-root/a/file"));
+        # a message has the path as given
+        try {
+            retrieve(root, "root/missing", tmp.path + "/target", False);
+            fail("the file does not exist");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SFTPSESSION-FILESYSTEM-ERROR", ex.err);
+            assertRegex("'root/missing'", ex.desc);
+        }
+
+        # a working directory that does not exist any more: a relative path has no meaning
+        string gone = tmp.path + "/gone";
+        mkdir(gone);
+        assertEq(0, chdir(gone));
+        rmdir(gone);
+        assertThrows("SFTPSESSION-FILESYSTEM-ERROR", \retrieve(), (root, "file", tmp.path + "/target", False));
+        retrieve(root, root + "/dir/file", tmp.path + "/target", False);
+    }
+
+    testDirectoryNames() {
+        list<string> before = getTree();
+        foreach string path in (("/dir/file/", "/dir/file/.", "/dir/file/./", "/dir/./file//.", "/new/.", "/dir/.", "/.")) {
+            foreach hash<auto> way in (Ways) {
+                checkNoFile("publishLocalFile", \publish(), (root, root + path, way, "data"));
+                assertEq(before, getTree(), way.name + " " + path);
+            }
+            foreach bool move in ((False, True)) {
+                checkNoFile("retrieveLocalFile", \retrieve(), (root, root + path, tmp.path + "/target", move));
+                assertEq(before, getTree(), path);
+                assertFalse(is_file(tmp.path + "/target"));
+            }
+        }
+        assertEq("inside", ReadOnlyFile::readTextFile(root + "/dir/file"));
+    }
+
+    testZeroByte() {
+        string source = tmp.path + "/source";
+        string target = tmp.path + "/target";
+        writeFile(source, "data");
+        list<string> before = getTree();
+        foreach string path in (("/dir/file\0", "/dir/file\0.txt", "/\0/file")) {
+            foreach *string session_root in ((root, NOTHING)) {
+                foreach hash<auto> way in (Ways) {
+                    SftpSession session = getSession(session_root, root + path, way.atomic);
+                    checkZeroByte(\session.publishLocalFile(), (source, way.move));
+                }
+                foreach bool move in ((False, True)) {
+                    SftpSession session = getSession(session_root, root + path, False);
+                    checkZeroByte(\session.retrieveLocalFile(), (target, move));
+                }
+            }
+        }
+        foreach bool move in ((False, True)) {
+            # the local name, and the root directory of the session
+            SftpSession session = getSession(root, root + "/dir/file", False);
+            checkZeroByte(\session.publishLocalFile(), (source + "\0", move));
+            checkZeroByte(\session.retrieveLocalFile(), (target + "\0", move));
+            session = getSession(root + "\0", root + "/dir/file", False);
+            checkZeroByte(\session.publishLocalFile(), (source, move));
+            checkZeroByte(\session.retrieveLocalFile(), (target, move));
+        }
+        assertEq(before, getTree());
+        assertEq("data", ReadOnlyFile::readTextFile(source));
+        assertEq("inside", ReadOnlyFile::readTextFile(root + "/dir/file"));
+        assertFalse(is_file(target));
+    }
+
     testOutside() {
         # the program of the server can choose a path outside, and a session without a root directory has no limit
         foreach hash<auto> way in (Ways) {
@@ -252,6 +371,29 @@ class SftpSessionLinksTest inherits QUnit::Test {
             assertEq("SFTPSESSION-FILESYSTEM-ERROR", ex.err);
             assertEq(sprintf("SftpSession::%s(): the path leaves the root directory of the session or has a link below "
                 "it", method), ex.desc);
+        }
+    }
+
+    #! checks the refusal of a path that names a directory
+    private checkNoFile(string method, code f, list<auto> args) {
+        try {
+            call_function_args(f, args);
+            fail("the path was used");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SFTPSESSION-FILESYSTEM-ERROR", ex.err);
+            assertEq(sprintf("SftpSession::%s(): the path does not name a file below the root directory of the session",
+                method), ex.desc);
+        }
+    }
+
+    #! checks the refusal of a path with a zero byte
+    private checkZeroByte(code f, list<auto> args) {
+        try {
+            call_function_args(f, args);
+            fail("the path was used");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SFTPSESSION-FILESYSTEM-ERROR", ex.err);
+            assertRegex(" must not have a zero byte$", ex.desc);
         }
     }
 

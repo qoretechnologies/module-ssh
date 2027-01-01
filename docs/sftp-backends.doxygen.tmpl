@@ -87,8 +87,8 @@
     The directory is also checked when a local file is used: if it is replaced by a link after the session has
     started, the session can use nothing below it.
 
-    A server without these values sets no limit.  An empty \c root_dir in \c sftp_config is refused with
-    \c SSHSERVER-CONFIG-ERROR when the server is created.  An empty \c root_dir of a login decision or a factory result
+    A server without these values sets no limit.  A \c root_dir in \c sftp_config that is empty or has a zero byte is
+    refused with \c SSHSERVER-CONFIG-ERROR when the server is created.  An empty \c root_dir of a login decision or a factory result
     is refused if the server has a directory; otherwise the session has no root directory.
 
     @section sshstagedexchange Staged inbound publications
@@ -113,7 +113,9 @@
     If the session has a root directory, <tt>publishLocalFile()</tt> and <tt>retrieveLocalFile()</tt> refuse a path
     below it that has a link, also if the target of the link is inside and also if the program of the server gives
     the path. A path outside the root directory, which only the program of the server can choose, is used as it is. So
-    is a path that reaches a directory below the root directory through a link that is not below it.
+    is a path that reaches a directory below the root directory through a link that is not below it. A relative path
+    counts from the working directory of the server, and a path below the root directory that ends with \c "/" or
+    \c "/." is refused, as it names a directory.
 
     A producer creates a unique filename under <tt>/staging</tt>, writes consecutively from
     offset zero and closes it. Before rename, verify successful writes and close and compare

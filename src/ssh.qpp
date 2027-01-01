@@ -1055,6 +1055,18 @@ void ssh_log_message(QoreObject* logger, int level, const std::string& msg) {
     ValueHolder rv(logger->evalMethod(*m, *args, &xsink), &xsink);
 }
 
+std::string ssh_get_string(const QoreString& str) {
+    return std::string(str.c_str(), str.size());
+}
+
+int ssh_check_string(const std::string& str, const char* err, const char* what, ExceptionSink* xsink) {
+    if (str.find('\0') == std::string::npos) {
+        return 0;
+    }
+    xsink->raiseException(err, "%s must not have a zero byte", what);
+    return -1;
+}
+
 bool ssh_path_is_within(const std::string& dir, const std::string& path) {
     return dir == "/" || path == dir
         || (path.size() > dir.size() && !path.compare(0, dir.size(), dir) && path[dir.size()] == '/');
@@ -1084,7 +1096,11 @@ int ssh_sftp_get_values(const QoreHashNode* h, SshSftpValues& values, ExceptionS
         }
         QoreStringValueHelper str(root_dir);
         values.has_root_dir = true;
-        values.root_dir = str->c_str();
+        values.root_dir = ssh_get_string(**str);
+        if (ssh_check_string(values.root_dir, "SSH-SFTP-LIMIT-ERROR", "the \"root_dir\" value of an SFTP session",
+                xsink)) {
+            return -1;
+        }
     }
     const QoreValue read_only = h->getKeyValue("read_only");
     if (!read_only.isNullOrNothing()) {

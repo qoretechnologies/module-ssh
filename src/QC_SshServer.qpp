@@ -207,6 +207,12 @@ static int ssh_get_socket_endpoint(socket_t fd, bool peer, std::string& address,
     return address.empty() || port < 0 ? -1 : 0;
 }
 
+// checks a configuration string that a C function gets
+static int ssh_check_config_string(const QoreString& str, const char* key, const char* err, ExceptionSink* xsink) {
+    return ssh_check_string(ssh_get_string(str), err, (std::string("the \"") + key + "\" configuration key").c_str(),
+        xsink);
+}
+
 static void ssh_validate_non_empty_string(const QoreHashNode* h, const char* key, const char* err,
         ExceptionSink* xsink) {
     QoreValue value = h->getKeyValue(key);
@@ -217,7 +223,9 @@ static void ssh_validate_non_empty_string(const QoreHashNode* h, const char* key
     QoreStringValueHelper str(value);
     if (!str->strlen()) {
         xsink->raiseException(err, "the \"%s\" configuration key must be a non-empty string", key);
+        return;
     }
+    ssh_check_config_string(**str, key, err, xsink);
 }
 
 static void ssh_validate_logger(const QoreObject* logger, const char* err, ExceptionSink* xsink) {
@@ -253,7 +261,7 @@ static bool ssh_get_hash_string(const QoreHashNode* h, const char* key, std::str
     if (*xsink) {
         return false;
     }
-    str = sv->c_str();
+    str = ssh_get_string(**sv);
     return true;
 }
 
@@ -311,7 +319,7 @@ static bool ssh_sftp_operation_is_write(const std::string& operation) {
 }
 
 static bool ssh_sftp_normalize_virtual_path(const std::string& raw_path, std::string& normalized_path) {
-    if (raw_path.empty()) {
+    if (raw_path.empty() || raw_path.find('\0') != std::string::npos) {
         return false;
     }
 
@@ -471,7 +479,7 @@ static int ssh_listener_auth_methods_from_list(const QoreListNode* methods, Exce
             return 0;
         }
 
-        std::string m = method_str->c_str();
+        std::string m = ssh_get_string(**method_str);
         if (m == "none") {
             rv |= SSH_AUTH_METHOD_NONE;
         } else if (m == "password") {
@@ -486,7 +494,7 @@ static int ssh_listener_auth_methods_from_list(const QoreListNode* methods, Exce
             rv |= SSH_AUTH_METHOD_GSSAPI_MIC;
         } else {
             xsink->raiseException("SSHLISTENER-CONFIG-ERROR",
-                "unsupported enabled auth method \"%s\"", m.c_str());
+                "unsupported enabled auth method \"%s\"", ssh_log_value(m).c_str());
             return 0;
         }
     }
@@ -600,6 +608,18 @@ static void ssh_validate_listener_config(const QoreHashNode* listener, std::set<
                     "the \"host_keys\" list entry at index %zu must be a non-empty string", i);
                 return;
             }
+            if (ssh_check_config_string(**host_key_str, "host_keys", "SSHLISTENER-CONFIG-ERROR", xsink)) {
+                return;
+            }
+        }
+    }
+
+    for (const char* key : {"banner", "auth_banner", "allowed_ciphers", "allowed_kex", "allowed_macs",
+            "allowed_hostkey_algorithms"}) {
+        const QoreValue value = listener->getKeyValue(key);
+        if (value.getType() == NT_STRING
+                && ssh_check_config_string(**QoreStringValueHelper(value), key, "SSHLISTENER-CONFIG-ERROR", xsink)) {
+            return;
         }
     }
 
@@ -707,6 +727,10 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
                 "leave it out for a server that does not limit the directories of its SFTP sessions");
             return;
         }
+        if (root_dir.getType() == NT_STRING && ssh_check_config_string(**QoreStringValueHelper(root_dir),
+                "sftp_config.root_dir", "SSHSERVER-CONFIG-ERROR", xsink)) {
+            return;
+        }
 
         bool read_only = false;
         if (!ssh_get_optional_bool(sftp_config, "read_only", false, read_only, "SSHSERVER-CONFIG-ERROR", xsink)) {
@@ -744,6 +768,10 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
                     xsink->raiseException("SSHSERVER-CONFIG-ERROR",
                         "the \"sftp_config.atomic_publish_policy.temporary_suffix\" configuration key must be a "
                         "non-empty string when present");
+                    return;
+                }
+                if (ssh_check_config_string(**temporary_suffix_str,
+                        "sftp_config.atomic_publish_policy.temporary_suffix", "SSHSERVER-CONFIG-ERROR", xsink)) {
                     return;
                 }
             }
@@ -1460,8 +1488,9 @@ public:
                 kind, index, key);
             return false;
         }
-        value = str->c_str();
-        return true;
+        value = ssh_get_string(**str);
+        return !ssh_check_string(value, "SSH-HOSTKEY-INVALID-RESPONSE",
+            (std::string("the ") + key + " string of server host-key provider material").c_str(), xsink);
     }
 
     bool getOptionalMaterialPassphrase(const QoreHashNode* material, size_t index, std::string& passphrase,
@@ -1476,8 +1505,9 @@ public:
             return false;
         }
         QoreStringValueHelper str(v);
-        passphrase = str->c_str();
-        return true;
+        passphrase = ssh_get_string(**str);
+        return !ssh_check_string(passphrase, "SSH-HOSTKEY-INVALID-RESPONSE",
+            "the passphrase of server host-key provider material", xsink);
     }
 
     int importHostKeyFile(SshListenerState& listener, const std::string& host_key_path, const char* passphrase,
@@ -2440,7 +2470,7 @@ public:
         }
 
         std::string operation = operation_node->c_str();
-        std::string path = path_node->c_str();
+        std::string path = ssh_get_string(**path_node);
         bool write_operation = ssh_sftp_operation_is_write(operation);
         bool read_only = session_info->getKeyValue("read_only").getAsBool();
         if (*xsink) {
@@ -2472,7 +2502,7 @@ public:
         if (target_path_value.getType() == NT_STRING) {
             QoreStringValueHelper target_path_node(target_path_value);
             if (target_path_node->strlen()
-                    && !ssh_sftp_normalize_virtual_path(target_path_node->c_str(), normalized_target_path)) {
+                    && !ssh_sftp_normalize_virtual_path(ssh_get_string(**target_path_node), normalized_target_path)) {
                 ReferenceHolder<QoreHashNode> denied(new QoreHashNode(hashdeclSftpTransferDecision, xsink), xsink);
                 ReferenceHolder<QoreHashNode> transfer_info(new QoreHashNode(hashdeclSftpTransferInfo, xsink), xsink);
                 transfer_info->setKeyValue("operation", transfer_request->getKeyValue("operation").refSelf(), xsink);
@@ -2537,7 +2567,7 @@ public:
             QoreStringValueHelper temporary_path_node(temporary_path_value);
             has_temporary_path = temporary_path_node->strlen();
             if (has_temporary_path) {
-                if (!ssh_sftp_normalize_virtual_path(temporary_path_node->c_str(), normalized_temporary_path)) {
+                if (!ssh_sftp_normalize_virtual_path(ssh_get_string(**temporary_path_node), normalized_temporary_path)) {
                     ReferenceHolder<QoreHashNode> denied(new QoreHashNode(hashdeclSftpTransferDecision, xsink), xsink);
                     ReferenceHolder<QoreHashNode> transfer_info(new QoreHashNode(hashdeclSftpTransferInfo, xsink), xsink);
                     transfer_info->setKeyValue("operation", transfer_request->getKeyValue("operation").refSelf(), xsink);
@@ -2564,7 +2594,10 @@ public:
         QoreValue root_dir_value = session_info->getKeyValue("root_dir");
         if (root_dir_value.getType() == NT_STRING) {
             QoreStringValueHelper root_dir_node(root_dir_value);
-            root_dir = root_dir_node->c_str();
+            root_dir = ssh_get_string(**root_dir_node);
+            if (ssh_check_string(root_dir, "SSHSERVER-SFTP-ERROR", "the \"root_dir\" of the session", xsink)) {
+                return nullptr;
+            }
         }
 
         ReferenceHolder<QoreHashNode> transfer_info(new QoreHashNode(hashdeclSftpTransferInfo, xsink), xsink);

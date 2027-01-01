@@ -105,7 +105,8 @@ public namespace SftpServerDataProvider {
                 } catch (hash<ExceptionInfo> ex) {
                     if (logger) {
                         try {
-                            logger.error("SFTP upload observer failed: %s", ex.err);
+                            logger.error("SFTP upload observer failed: %s",
+                                Qore::Ssh::SshServer::formatLogValue(ex.err, 1024));
                         } catch (hash<ExceptionInfo> logging_error) {
                             # Notification sinks cannot change an already committed transaction.
                         }

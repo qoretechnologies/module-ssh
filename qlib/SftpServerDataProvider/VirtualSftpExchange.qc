@@ -1769,7 +1769,8 @@ public namespace SftpServerDataProvider {
                 } catch (auto e) {
                     if (logger) {
                         logger.error("%s", sprintf("virtual inbound event listener failed for %s: %s: %s",
-                            Qore::Ssh::SshServer::formatLogValue(event.path, 1024), e.err,
+                            Qore::Ssh::SshServer::formatLogValue(event.path, 1024),
+                            Qore::Ssh::SshServer::formatLogValue(e.err, 1024),
                             Qore::Ssh::SshServer::formatLogValue(e.desc, 1024)));
                     }
                 }
@@ -1816,7 +1817,8 @@ public namespace SftpServerDataProvider {
                 } catch (auto e) {
                     if (logger) {
                         logger.error("%s", sprintf("virtual outbound event listener failed for %s: %s: %s",
-                            Qore::Ssh::SshServer::formatLogValue(event.path, 1024), e.err,
+                            Qore::Ssh::SshServer::formatLogValue(event.path, 1024),
+                            Qore::Ssh::SshServer::formatLogValue(e.err, 1024),
                             Qore::Ssh::SshServer::formatLogValue(e.desc, 1024)));
                     }
                 }

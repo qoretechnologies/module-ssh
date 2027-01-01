@@ -2,7 +2,9 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../qlib"
+%append-module-path "${SCRIPT_DIR}"
 %requires SftpServerDataProvider
+%requires TestLoggerInterface
 %requires SshServerConnections
 %requires SshServerAuthProvider
 %requires FsUtil
@@ -19,6 +21,7 @@ class StagedSftpExchangeTest inherits QUnit::Test {
 
     constructor() : Test("StagedSftpExchangeTest", "1.0", \ARGV) {
         addTestCase("closed stage, observer failure and restart reconciliation", \testPublication());
+        addTestCase("the message about an observer failure has one line", \testObserverMessage());
         addTestCase("failed commit rolls back every byte and keeps the stage retryable", \testRollback());
         addTestCase("failed and stale writes cannot publish", \testHandles());
         addTestCase("concurrent publication has exactly one winner", \testCollision());
@@ -91,6 +94,17 @@ class StagedSftpExchangeTest inherits QUnit::Test {
         assertEq(0, empty.byte_count);
         assertNeq(receipt.publication_id, empty.publication_id);
         assertEq(binary(), restarted.readPublication("bob", empty.publication_id, 0, 8));
+    }
+
+    testObserverMessage() {
+        string db = database();
+        on_exit unlink(db);
+        RecordingLoggerInterface logger();
+        StagedSftpExchange exchange(db, sub (hash<SftpUploadEvent> event) {
+            throw "ERROR\nINFO forged line", "observer";
+        }, logger);
+        exchange.closeWrite(openStage(exchange, "transfer", "alice"));
+        assertEq(("SFTP upload observer failed: \"ERROR\\nINFO forged line\"",), (map $1.message, logger.events));
     }
 
     testRollback() {

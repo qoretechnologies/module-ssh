@@ -532,6 +532,16 @@ DLLLOCAL int ssh_sftp_refuse_limit(const char* source, const char* limit, const 
     const std::string& username, QoreObject* logger, ExceptionSink* xsink);
 //! Returns true if a path is the given directory or is below it; both are absolute paths without links
 DLLLOCAL bool ssh_path_is_within(const std::string& dir, const std::string& path);
+//! Returns a string with all of its bytes, unlike \c QoreString::c_str(), which ends at the first zero byte
+DLLLOCAL std::string ssh_get_string(const QoreString& str);
+//! Checks a string that a C function gets, which would end at a zero byte
+/** @param str the string, as ssh_get_string() returns it
+    @param err the error code
+    @param what what the string is, for the message; the value is not in the message
+
+    @return 0 for OK, -1 if the string has a zero byte and an exception was raised
+*/
+DLLLOCAL int ssh_check_string(const std::string& str, const char* err, const char* what, ExceptionSink* xsink);
 //! Logs a message with a logger object; the message is not a format string
 DLLLOCAL void ssh_log_message(QoreObject* logger, int level, const std::string& msg);
 DLLLOCAL int ssh_session_send_banner(const QoreObject* session_obj, const std::string& banner, ExceptionSink* xsink);

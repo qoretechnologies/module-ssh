@@ -164,5 +164,11 @@ class SshServerHostKeyProviderTest inherits QUnit::Test {
         assertThrows("SSH-HOSTKEY-INVALID-RESPONSE", sub() { missing_path_server.start(); });
         assertFalse(missing_path_server.running());
         assertEq(1, missing_path_provider.calls);
+
+        # the name of a file with a zero byte is not used up to this byte
+        Qore::Ssh::SshServer zero_byte_server(getProviderHostKeyConfig(
+            new TestServerHostKeyProvider("file", getHostKeyPath() + "\0")));
+        assertThrows("SSH-HOSTKEY-INVALID-RESPONSE", "must not have a zero byte", sub() { zero_byte_server.start(); });
+        assertFalse(zero_byte_server.running());
     }
 }

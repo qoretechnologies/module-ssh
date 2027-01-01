@@ -32,6 +32,7 @@ class LogValuesTest inherits QUnit::Test {
         addTestCase("messages of the server", \testServer());
         addTestCase("messages of an SFTP session", \testSession());
         addTestCase("messages of a virtual filesystem", \testFilesystem());
+        addTestCase("error codes with a line feed", \testErrorCodes());
         set_return_value(main());
     }
 
@@ -183,6 +184,43 @@ class LogValuesTest inherits QUnit::Test {
         checkMessages(logger, "virtual file added: \"/a b.txt\" (4 bytes)", 1);
         vfs.rename(<Qore::Ssh::SftpRenameRequest>{"path": "/a b.txt", "target_path": "/c=d %s.txt"});
         checkMessages(logger, "virtual file renamed: \"/a b.txt\" -> \"/c=d %s.txt\"", 1);
+    }
+
+    testErrorCodes() {
+        RecordingLoggerInterface logger();
+        SshServerAuthProvider::VirtualSshAuthProvider provider(<SshServerAuthProvider::VirtualSshAuthProviderOptions>{
+            "password": <SshServerAuthProvider::VirtualSshPasswordAuthOptions>{
+                "validator": hash<Qore::Ssh::SshAuthDecision> sub (hash<Qore::Ssh::SshAuthContextInfo> ctx) {
+                    throw Forged, Forged;
+                },
+            },
+            "logger": logger,
+        });
+        assertFalse(provider.authenticate(getAuthContext("alice", "good")).accepted);
+        checkMessages(logger, sprintf("username=alice: %s: %s (rejecting", Escaped, Escaped), 1);
+
+        logger = new RecordingLoggerInterface();
+        SftpServerDataProvider::VirtualSftpExchange exchange(<SftpServerDataProvider::VirtualSftpExchangeOptions>{
+            "logger": logger,
+            "claim_dir": "/claim",
+        });
+        exchange.registerInboundEventListener(sub (hash<SftpServerDataProvider::VirtualSftpInboundEventInfo> event) {
+            throw Forged, Forged;
+        });
+        exchange.registerOutboundEventListener(sub (hash<SftpServerDataProvider::VirtualSftpOutboundEventInfo> event) {
+            throw Forged, Forged;
+        });
+        exchange.submit(<Qore::Ssh::SftpSubmissionRequest>{
+            "path": "/inbound/in.txt",
+            "data": <00>,
+            "session_info": getSftpInfo(),
+        });
+        checkMessages(logger, sprintf("virtual inbound event listener failed for /inbound/in.txt: %s: %s", Escaped,
+            Escaped), 1);
+        exchange.addOutboundText("out.txt", "text");
+        exchange.claimOutbound("out.txt", "claimed.txt", {"op": "claim"});
+        checkMessages(logger, "virtual outbound event listener failed for ", 1);
+        checkMessages(logger, sprintf(": %s: %s", Escaped, Escaped), 2);
     }
 
     #! checks that messages have a text, and that no message has a line of its own

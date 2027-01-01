@@ -27,6 +27,7 @@ class SftpServerLimitsTest inherits QUnit::Test {
 
     constructor() : Test("SftpServerLimitsTest", "1.0", \ARGV) {
         addTestCase("an empty root directory in the configuration", \testEmptyRoot());
+        addTestCase("configuration values with a zero byte", \testZeroByte());
         addTestCase("login decisions", \testLogin());
         addTestCase("a later decision", \testLaterDecision());
         addTestCase("a root directory of the server that does not exist", \testNoServerRoot());
@@ -58,6 +59,74 @@ class SftpServerLimitsTest inherits QUnit::Test {
         # a key without a value is no setting
         SftpPeer peer = create({"root_dir": NOTHING});
         peer.close();
+    }
+
+    testZeroByte() {
+        hash<SshListenerConfig> listener = <SshListenerConfig>{
+            "name": "main",
+            "bind_address": "127.0.0.1",
+            "port": 0,
+            "host_keys": (get_script_dir() + "/data/ssh_host_ed25519_key",),
+        };
+        code create = sub (hash<auto> server, hash<auto> changes) {
+            hash<auto> l = listener;
+            l += changes;
+            hash<auto> config = {"name": "limits", "listeners": (cast<hash<SshListenerConfig>>(l),)} + server;
+            SshServer created(cast<hash<SshServerConfig>>(config));
+            assertFalse(created.running());
+        };
+        create({}, {});
+        create({"sftp_config": {"root_dir": root, "atomic_publish_policy": {"temporary_suffix": ".tmp"}}}, {});
+        foreach hash<auto> server in ((
+            {"name": "limits\0"},
+            {"sftp_config": {"root_dir": root + "\0"}},
+            {"sftp_config": {"root_dir": root + "\0/alice"}},
+            {"sftp_config": {"root_dir": "\0"}},
+            {"sftp_config": {"atomic_publish_policy": {"temporary_suffix": ".tmp\0"}}},
+        )) {
+            assertThrows("SSHSERVER-CONFIG-ERROR", "must not have a zero byte", create, (server, {}),
+                sprintf("%y", server));
+        }
+        foreach hash<auto> changes in ((
+            {"name": "main\0"},
+            {"bind_address": "127.0.0.1\0"},
+            {"host_keys": (listener.host_keys[0] + "\0",)},
+            {"banner": "a\0"},
+            {"auth_banner": "a\0"},
+            {"allowed_ciphers": "aes256-ctr\0"},
+            {"allowed_kex": "curve25519-sha256\0"},
+            {"allowed_macs": "hmac-sha2-256\0"},
+            {"allowed_hostkey_algorithms": "ssh-ed25519\0"},
+        )) {
+            assertThrows("SSHLISTENER-CONFIG-ERROR", "must not have a zero byte", create, ({}, changes),
+                sprintf("%y", changes));
+        }
+        assertThrows("SSHLISTENER-CONFIG-ERROR", "unsupported enabled auth method", create,
+            ({}, {"enabled_auth_methods": ("none\0",)}));
+
+        # the values of a login
+        SftpPeer peer(tmp.path, {"root_dir": root});
+        on_exit peer.close();
+        SshSession session = peer.accept();
+        assertThrows("SSH-SFTP-LIMIT-ERROR", "must not have a zero byte", sub () {
+            decide(session, "alice", {"mode": "enabled", "root_dir": root + "\0"});
+        });
+        assertFalse(session.getInfo().authenticated);
+
+        # the paths of a transfer request
+        hash<SftpSessionInfo> info = <SftpSessionInfo>{"principal": "alice", "root_dir": root};
+        SftpSession sftp(info);
+        foreach hash<auto> paths in ((
+            {"path": "/file\0"},
+            {"path": "/file", "target_path": "/new\0"},
+            {"path": "/file", "temporary_path": "/tmp\0"},
+        )) {
+            hash<auto> request = {"session_info": info, "operation": "upload", "size": 1} + paths;
+            hash<SftpTransferDecision> decision = peer.server.evaluateSftpTransferRequest(sftp,
+                cast<hash<SftpTransferRequest>>(request));
+            assertFalse(decision.allowed, sprintf("%y", paths));
+            assertNothing(decision.transfer_info.final_path, sprintf("%y", paths));
+        }
     }
 
     testLogin() {
@@ -297,6 +366,7 @@ class SftpServerLimitsTest inherits QUnit::Test {
         on_exit unlink(out);
         # the client gets one answer for a link to a file outside and for a file that does not exist
         list<string> answers;
+        list<list<string>> codes;
         foreach string target in ((tmp.path + "/data2", tmp.path + "/missing")) {
             unlink(out);
             symlink(target, out);
@@ -304,7 +374,11 @@ class SftpServerLimitsTest inherits QUnit::Test {
             on_exit peer.close();
             assertNeq(0, peer.serve(peer.open()));
             answers += peer.getErrors();
+            push codes, peer.getStatusCodes();
         }
+        # the last answer is SSH_FX_NO_SUCH_FILE
+        assertEq("2", codes[0].last());
+        assertEq(codes[1], codes[0]);
         assertEq(answers[1], answers[0]);
         assertRegex("No such file", answers[0]);
 
@@ -462,8 +536,20 @@ class SftpPeer {
         return client_rc;
     }
 
+    #! returns what the client wrote to its error output
+    /** Without the notice about the end of the connection: the client writes it only if it sees the end of the
+        connection before it ends by itself
+    */
     string getErrors() {
-        return ReadOnlyFile::readTextFile(error_file);
+        string rv = ReadOnlyFile::readTextFile(error_file);
+        rv =~ s/(^|\n)Connection to 127\.0\.0\.1 closed by remote host\.\r\n/$1/;
+        return rv;
+    }
+
+    #! returns the codes of the status answers of the server
+    list<string> getStatusCodes() {
+        return cast<list<string>>(map ($1.message =~ x/ code=([0-9]+)$/)[0], logger.events,
+            $1.message.startsWith("SftpSession sent status ")) ?? ();
     }
 
     #! returns the warnings of the server, without the one for the access mode of the host key file of the tests
