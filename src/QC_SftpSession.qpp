@@ -569,7 +569,8 @@ static int ssh_sftp_copy_file(const SshLocalFile& source, const SshLocalFile& ta
         return -1;
     }
 
-    int out_fd = target.openFile(O_WRONLY | O_CREAT | (exclusive ? O_EXCL : O_TRUNC));
+    // a target that exists is made empty only when it is known to be another file
+    int out_fd = target.openFile(O_WRONLY | O_CREAT | (exclusive ? O_EXCL : 0));
     if (out_fd < 0) {
         xsink->raiseErrnoException(exclusive ? "SFTP-ATOMIC-PUBLISH-ERROR" : "SFTPSESSION-FILESYSTEM-ERROR",
             errno, "cannot open target file '%s' for write",
@@ -585,6 +586,24 @@ static int ssh_sftp_copy_file(const SshLocalFile& source, const SshLocalFile& ta
             target.remove();
         }
     });
+    if (!exclusive) {
+        struct stat out_stat;
+        if (::fstat(out_fd, &out_stat)) {
+            xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", errno, "cannot use target file '%s'",
+                target_path.c_str());
+            return -1;
+        }
+        if (in_stat.st_dev == out_stat.st_dev && in_stat.st_ino == out_stat.st_ino) {
+            xsink->raiseException("SFTPSESSION-FILESYSTEM-ERROR", "source and destination are the same file");
+            return -1;
+        }
+        // other files, such as a FIFO, have no content to remove
+        if (S_ISREG(out_stat.st_mode) && ::ftruncate(out_fd, 0)) {
+            xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", errno, "cannot write target file '%s'",
+                target_path.c_str());
+            return -1;
+        }
+    }
 
     char buf[65536];
     while (true) {

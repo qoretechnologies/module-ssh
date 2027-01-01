@@ -43,6 +43,7 @@ class SftpSessionLinksTest inherits QUnit::Test {
         addTestCase("paths outside the root directory", \testOutside());
         addTestCase("the source of a move is a regular file", \testMoveSource());
         addTestCase("the source is checked before a directory is made", \testSourceFirst());
+        addTestCase("a copy of a file onto itself is refused", \testSameFile());
         addTestCase("a move in a sandbox needs the right to delete the source", \testMoveAccess());
         set_return_value(main());
     }
@@ -372,6 +373,24 @@ class SftpSessionLinksTest inherits QUnit::Test {
         assertThrows("SFTP-ATOMIC-PUBLISH-ERROR", \atomic.publishLocalFile(), (outside,));
         assertEq("inside", ReadOnlyFile::readTextFile(root + "/dir/file"));
         assertEq("outside", ReadOnlyFile::readTextFile(outside + "/file"));
+    }
+
+    testSameFile() {
+        # the same path, and another path through a link above the file
+        foreach *string session_root in ((root, NOTHING)) {
+            foreach string other in ((root + "/dir/file", root + "/to-inside/file")) {
+                SftpSession session = getSession(session_root, root + "/dir/file", False);
+                assertThrows("SFTPSESSION-FILESYSTEM-ERROR", "source and destination are the same file",
+                    \session.publishLocalFile(), (other,));
+                assertThrows("SFTPSESSION-FILESYSTEM-ERROR", "source and destination are the same file", \retrieve(),
+                    (session_root, root + "/dir/file", other, False));
+                assertEq("inside", ReadOnlyFile::readTextFile(root + "/dir/file"), other);
+            }
+        }
+        # a longer target is replaced completely
+        writeFile(root + "/long", strmul("x", 100));
+        publish(root, root + "/long", Ways[0], "short");
+        assertEq("short", ReadOnlyFile::readTextFile(root + "/long"));
     }
 
     testMoveAccess() {
