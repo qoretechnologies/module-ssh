@@ -24,6 +24,10 @@
 #include "ssh-module.h"
 
 #include <dlfcn.h>
+#include <limits.h>
+#include <qore/QoreAbstractLoggerInterface.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 
 static QoreNamespace SshNS("Qore::Ssh");
 
@@ -178,6 +182,8 @@ hashdecl Qore::Ssh::SshServerConfig {
     //! optional audit configuration hash
     *hash<auto> audit_config;
     //! optional SFTP configuration hash
+    /** \c root_dir and \c read_only are the limits of every SFTP session of the server; see @ref sshsftplimits
+    */
     *hash<auto> sftp_config;
     //! optional default command timeout in milliseconds
     *int default_command_timeout_ms;
@@ -318,6 +324,8 @@ hashdecl Qore::Ssh::SshAuthDecision {
     //! optional command policy attached to the session
     *hash<auto> command_policy;
     //! optional SFTP policy attached to the session
+    /** \c root_dir and \c read_only must be within the limits of the server; see @ref sshsftplimits
+    */
     *hash<auto> sftp_policy;
     //! optional arbitrary session data
     *hash<auto> session_data;
@@ -1045,6 +1053,81 @@ void ssh_log_message(QoreObject* logger, int level, const std::string& msg) {
         return;
     }
     ValueHolder rv(logger->evalMethod(*m, *args, &xsink), &xsink);
+}
+
+bool ssh_path_is_within(const std::string& dir, const std::string& path) {
+    return dir == "/" || path == dir
+        || (path.size() > dir.size() && !path.compare(0, dir.size(), dir) && path[dir.size()] == '/');
+}
+
+// gets the path of an existing directory without links
+static bool ssh_get_real_directory(const std::string& path, std::string& real_path) {
+    char buf[PATH_MAX];
+    struct stat st;
+    if (!realpath(path.c_str(), buf) || stat(buf, &st) || !S_ISDIR(st.st_mode)) {
+        return false;
+    }
+    real_path = buf;
+    return true;
+}
+
+int ssh_sftp_get_values(const QoreHashNode* h, SshSftpValues& values, ExceptionSink* xsink) {
+    if (!h) {
+        return 0;
+    }
+    const QoreValue root_dir = h->getKeyValue("root_dir");
+    if (!root_dir.isNullOrNothing()) {
+        if (root_dir.getType() != NT_STRING) {
+            xsink->raiseException("SSH-SFTP-LIMIT-ERROR", "the \"root_dir\" value of an SFTP session must be a string; "
+                "got type \"%s\"", root_dir.getTypeName());
+            return -1;
+        }
+        QoreStringValueHelper str(root_dir);
+        values.has_root_dir = true;
+        values.root_dir = str->c_str();
+    }
+    const QoreValue read_only = h->getKeyValue("read_only");
+    if (!read_only.isNullOrNothing()) {
+        values.read_only = read_only.getAsBool() ? 1 : 0;
+    }
+    return 0;
+}
+
+const char* ssh_sftp_apply_limits(const SshSftpLimits& limits, SshSftpValues& values) {
+    if (limits.read_only) {
+        if (!values.read_only) {
+            return "read_only";
+        }
+        values.read_only = 1;
+    }
+    if (!limits.root_dir.empty()) {
+        std::string server_root;
+        // a root directory that does not exist allows nothing
+        if (!ssh_get_real_directory(limits.root_dir, server_root)) {
+            return "root_dir";
+        }
+        if (!values.has_root_dir) {
+            values.has_root_dir = true;
+            values.root_dir = server_root;
+        } else {
+            std::string root;
+            if (!ssh_get_real_directory(values.root_dir, root) || !ssh_path_is_within(server_root, root)) {
+                return "root_dir";
+            }
+            values.root_dir = root;
+        }
+    }
+    return nullptr;
+}
+
+int ssh_sftp_refuse_limit(const char* source, const char* limit, const std::string& session_id,
+        const std::string& username, QoreObject* logger, ExceptionSink* xsink) {
+    ssh_log_message(logger, QORE_LOG_LEVEL_WARN, "SshServer SFTP session refused session_id="
+        + ssh_log_value(session_id, SSH_LOG_NAME_BYTES) + " username=" + ssh_log_value(username, SSH_LOG_NAME_BYTES)
+        + " limit=" + limit);
+    xsink->raiseException("SSH-SFTP-LIMIT-ERROR", "the %s is not within the \"%s\" limit of the server for SFTP "
+        "sessions", source, limit);
+    return -1;
 }
 
 static void ssh_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

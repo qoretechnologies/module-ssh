@@ -4,6 +4,10 @@
     - values from the client are escaped in log messages, and a value that has a space, a quote or \c "=" is put in
       quotes; see @ref Qore::Ssh::SshServer::formatLogValue() "SshServer::formatLogValue()", which applications can use
       for their own messages
+    - the root directory and the read-only setting of the server (\c sftp_config) apply to every SFTP session; a login
+      decision or factory result that asks for more is refused, and so is a server with an empty root directory; see
+      @ref sshsftplimits
+    - a factory result with a \c read_only key without a value keeps the value of the login decision
 
     @section sshv100 Ssh Module Version 1.0.0
     - initial release

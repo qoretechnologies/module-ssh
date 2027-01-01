@@ -643,14 +643,7 @@ static bool ssh_sftp_path_within_root(const std::string& root_dir, const std::st
         return errno == ENOENT || errno == ENOTDIR;
     }
 
-    std::string resolved(canon);
-    std::string root(canon_root);
-    if (resolved == root) {
-        return true;
-    }
-    return resolved.size() > root.size()
-        && resolved.compare(0, root.size(), root) == 0
-        && resolved[root.size()] == '/';
+    return ssh_path_is_within(canon_root, canon);
 }
 
 static bool ssh_sftp_get_hash_string(const QoreHashNode* h, const char* key, std::string& value) {
@@ -749,7 +742,8 @@ public:
     }
 
     SftpSessionPriv(QoreHashNode* info, QoreHashNode* transfer_info, QoreObject* logger, QoreObject* backend,
-            std::shared_ptr<SshSessionHandle> session, ssh_channel channel) : info(info),
+            std::shared_ptr<SshSessionHandle> session, ssh_channel channel, const SshSftpLimits& limits)
+            : sftp_limits(limits), info(info),
             transfer_info(transfer_info), logger(logger), backend(backend), channel(std::move(session), channel),
             next_dir_handle_id(1), next_file_handle_id(1) {
     }
@@ -2480,8 +2474,9 @@ public:
 
             // M-4: confine the resolved (symlink-followed) path within the canonical root so a
             // symlinked component cannot leak metadata for files outside the virtual root.
+            // the client gets the same answer as for a file that does not exist
             if (!ssh_sftp_path_within_root(root_dir, real_path, type != SSH_FXP_LSTAT)) {
-                if (sendStatus(request_id, SSH_FX_NO_SUCH_PATH, "path escapes the configured SFTP root", "en", xsink)) {
+                if (sendStatus(request_id, SSH_FX_NO_SUCH_FILE, strerror(ENOENT), "en", xsink)) {
                     return nullptr;
                 }
                 return msg.release();
@@ -3439,18 +3434,49 @@ public:
             return 0;
         }
 
+        // the session has values within the limits of the server; only what the callback gives can change them
+        SshSftpValues values;
+        if (sftp_limits.active()) {
+            if (ssh_sftp_get_values(result, values, xsink)) {
+                return -1;
+            }
+            const bool has_root_dir = values.has_root_dir;
+            const char* limit = ssh_sftp_apply_limits(sftp_limits, values);
+            if (limit) {
+                std::string session_id, username;
+                {
+                    std::lock_guard<std::mutex> lock(m);
+                    const QoreHashNode* session_info = info->getKeyValue("session_info").get<QoreHashNode>();
+                    ssh_sftp_get_hash_string(session_info, "session_id", session_id);
+                    ssh_sftp_get_hash_string(session_info, "username", username);
+                }
+                ReferenceHolder<QoreObject> logger_holder(getLogger(), xsink);
+                return ssh_sftp_refuse_limit("result of the factory callback", limit, session_id, username,
+                    *logger_holder, xsink);
+            }
+            values.has_root_dir = has_root_dir;
+        }
+
         ReferenceHolder<QoreHashNode> copied_transfer_info(nullptr, xsink);
         {
             std::lock_guard<std::mutex> lock(m);
 
-            if (result->existsKey("root_dir")) {
+            if (!sftp_limits.root_dir.empty()) {
+                if (values.has_root_dir) {
+                    info->setKeyValue("root_dir", new QoreStringNode(values.root_dir), xsink);
+                    if (*xsink) {
+                        return -1;
+                    }
+                }
+            } else if (result->existsKey("root_dir")) {
                 info->setKeyValue("root_dir", result->getKeyValue("root_dir").refSelf(), xsink);
                 if (*xsink) {
                     return -1;
                 }
             }
 
-            if (result->existsKey("read_only")) {
+            // a key without a value does not change the session
+            if (!result->getKeyValue("read_only").isNullOrNothing()) {
                 bool read_only = result->getKeyValue("read_only").getAsBool();
                 if (*xsink) {
                     xsink->raiseException("SFTPSESSION-FACTORY-ERROR",
@@ -4123,6 +4149,8 @@ private:
         ssh_log_message(*lh, QORE_LOG_LEVEL_ERROR, msg);
     }
 
+    // the limits of the server for SFTP sessions: set when the session is created and never changed
+    const SshSftpLimits sftp_limits;
     QoreHashNode* info;
     QoreHashNode* transfer_info;
     mutable std::mutex m;
@@ -4820,7 +4848,7 @@ nothing SftpSession::close() {
 
 DLLLOCAL QoreObject* ssh_new_sftp_session_object(QoreProgram* pgm, QoreHashNode* info, QoreHashNode* transfer_info,
         const QoreObject* logger, QoreObject* backend, std::shared_ptr<SshSessionHandle> session, ssh_channel channel,
-        ExceptionSink* xsink) {
+        const SshSftpLimits& limits, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> info_holder(info, xsink);
     ReferenceHolder<QoreHashNode> transfer_info_holder(transfer_info, xsink);
     ReferenceHolder<QoreObject> logger_holder(logger ? logger->objectRefSelf() : nullptr, xsink);
@@ -4836,7 +4864,7 @@ DLLLOCAL QoreObject* ssh_new_sftp_session_object(QoreProgram* pgm, QoreHashNode*
     ReferenceHolder<QoreObject> obj(new QoreObject(QC_SFTPSESSION, pgm), xsink);
     obj->setPrivate(CID_SFTPSESSION,
         new SftpSessionPriv(info_holder.release(), transfer_info_holder.release(), logger_holder.release(),
-            backend_holder.release(), std::move(session), channel));
+            backend_holder.release(), std::move(session), channel, limits));
     keep_resources = true;
     return obj.release();
 }

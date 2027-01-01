@@ -701,6 +701,12 @@ static void ssh_validate_server_config(const QoreHashNode* config, ExceptionSink
                 "the \"sftp_config.root_dir\" configuration key must be a string when present");
             return;
         }
+        // an empty string is a setting that was not filled in, and must not be read as "no limit"
+        if (root_dir.getType() == NT_STRING && QoreStringValueHelper(root_dir)->empty()) {
+            xsink->raiseException("SSHSERVER-CONFIG-ERROR", "the \"sftp_config.root_dir\" configuration key is empty: "
+                "leave it out for a server that does not limit the directories of its SFTP sessions");
+            return;
+        }
 
         bool read_only = false;
         if (!ssh_get_optional_bool(sftp_config, "read_only", false, read_only, "SSHSERVER-CONFIG-ERROR", xsink)) {
@@ -2306,6 +2312,21 @@ public:
         return *xsink ? nullptr : typed_result.release();
     }
 
+    // returns the limits of the server for SFTP sessions; the constructor has checked the types
+    SshSftpLimits getSftpLimits() const {
+        SshSftpLimits rv;
+        const QoreHashNode* sftp_config = config ? config->getKeyValue("sftp_config").get<QoreHashNode>() : nullptr;
+        if (sftp_config) {
+            const QoreValue root_dir = sftp_config->getKeyValue("root_dir");
+            if (root_dir.getType() == NT_STRING) {
+                QoreStringValueHelper str(root_dir);
+                rv.root_dir = str->c_str();
+            }
+            rv.read_only = sftp_config->getKeyValue("read_only").getAsBool();
+        }
+        return rv;
+    }
+
     QoreHashNode* callSftpFactoryCallback(const QoreHashNode* sftp_session_info, ExceptionSink* xsink) const {
         assert(sftp_session_info);
         const ResolvedCallReferenceNode* sftp_factory_callback
@@ -3105,7 +3126,8 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     ReferenceHolder<QoreObject> logger(priv->getLogger(), xsink);
     // the logger is borrowed: the session takes its own reference
     QoreObject* obj = ssh_new_session_object(getProgram(), info, nullptr, *logger, session,
-        active_session_counter, enabled_auth_methods_mask, keepalive_interval, idle_timeout, xsink);
+        active_session_counter, enabled_auth_methods_mask, keepalive_interval, idle_timeout, priv->getSftpLimits(),
+        xsink);
     if (*xsink && active_session_counter) {
         active_session_counter->fetch_sub(1);
     }
@@ -3128,6 +3150,9 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     authentication request; 0 means wait indefinitely
     @return the typed authentication decision applied to the session or
     <tt>NOTHING</tt> on timeout
+
+    @throw SSH-SFTP-LIMIT-ERROR the decision asks for more than the server allows for SFTP sessions (see
+    @ref sshsftplimits); the client has got a rejection
  */
 *hash<SshAuthDecision> SshServer::authenticateSession(SshSession session, int timeout_ms = 0) [flags=NAMED_ARGS] {
     // Send auth banner if configured for the session's listener
@@ -3196,6 +3221,19 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
         }
 
         bool partial = decision->getKeyValue("partial").getAsBool();
+
+        // the client gets its answer after the check; a login that is refused gets a rejection
+        if (ssh_session_check_sftp_limits(session, *auth_info, *decision, xsink)) {
+            ExceptionSink reply;
+            ReferenceHolder<QoreHashNode> denied(new QoreHashNode(hashdeclSshAuthDecision, &reply), &reply);
+            denied->setKeyValue("accepted", false, &reply);
+            if (!reply) {
+                ssh_auth_context_apply_decision(auth, *denied, &reply);
+            }
+            // the refusal is the error of the call
+            reply.clear();
+            return QoreValue();
+        }
 
         if (ssh_auth_context_apply_decision(auth, *decision, xsink)) {
             return QoreValue();
@@ -3287,6 +3325,9 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     0 means no timeout
     @return the live <tt>SftpSession</tt> object or <tt>NOTHING</tt> on
     timeout
+
+    @throw SSH-SFTP-LIMIT-ERROR the login decision or the result of the factory callback asks for more than the server
+    allows for SFTP sessions (see @ref sshsftplimits); the SFTP session is closed
  */
 *SftpSession SshServer::dispatchSftpSession(SshSession session, int timeout_ms = 0) [flags=NAMED_ARGS] {
     QoreObject* sftp = ssh_session_wait_sftp_session(session, getProgram(), timeout_ms, xsink);

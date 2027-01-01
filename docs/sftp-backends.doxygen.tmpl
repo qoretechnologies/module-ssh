@@ -55,6 +55,39 @@
     Keep abort callbacks bounded to local cleanup, including observers they invoke. Queue longer
     observer work for a separate consumer.
 
+    @section sshsftplimits Limits of the Server
+
+    The \c root_dir and \c read_only values in
+    @ref Qore::Ssh::SshServerConfig "SshServerConfig.sftp_config" apply to every SFTP session of the server.  The
+    \c sftp_policy of a login decision and the result of \c sftp_factory_callback can only narrow them:
+
+    |!Value of the session|!Result
+    |not given, or given without a value|the value of the server applies
+    |\c root_dir: the directory of the server, or one below it|accepted
+    |\c root_dir: any other directory, or one that does not exist|refused
+    |\c read_only \c True, or the mode \c "read-only"|accepted
+    |\c read_only \c False, when the server is read-only|refused
+
+    The mode \c "enabled" allows SFTP and does not ask for writing.
+
+    A session that is refused raises \c SSH-SFTP-LIMIT-ERROR, and the server logs one warning with the session, the
+    login name and the name of the limit.  The login decision is checked before the client gets its answer and again
+    when the SFTP session starts, and the result of the factory callback when it is applied.
+
+    Directories are compared after \c ".." and links are resolved, and
+    @ref Qore::Ssh::SftpSessionInfo "SftpSessionInfo.root_dir" is the path without links.  If the directory of the
+    server does not exist, no SFTP session is allowed.
+
+    A backend that does not serve local files has no root directory: leave \c root_dir out of \c sftp_config.
+    \c read_only applies to it as well: a request of the client that changes anything is refused before the backend is
+    called.  The limits apply to the client; the program of the server is not limited when it calls
+    @ref Qore::Ssh::SftpSession::submit() "SftpSession::submit()" or
+    @ref Qore::Ssh::SftpSession::setBackend() "SftpSession::setBackend()".
+
+    A server without these values sets no limit.  An empty \c root_dir in \c sftp_config is refused with
+    \c SSHSERVER-CONFIG-ERROR when the server is created.  An empty \c root_dir of a login decision or a factory result
+    is refused if the server has a directory; otherwise the session has no root directory.
+
     @section sshstagedexchange Staged inbound publications
 
     Set <tt>publication_database</tt> on an SFTP server connection to an absolute filename in
