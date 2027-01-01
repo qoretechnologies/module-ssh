@@ -19,7 +19,7 @@ From qore-packaging, prepare a committed source bundle and build it in an
 isolated target SDK::
 
     python3 tools/packaging.py prepare --repo ../module-ssh --ref COMMIT \
-      --name qore-ssh-module --version 1.1.0 --spec qore-ssh-module.spec \
+      --name qore-ssh-module --version 1.1.1 --spec qore-ssh-module.spec \
       --output work/ssh-source
     python3 tools/build-local.py --source work/ssh-source \
       --image TARGET_SDK_IMAGE --output results/ssh-build --jobs 2
