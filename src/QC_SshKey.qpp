@@ -94,6 +94,11 @@ static bool ssh_file_format_valid(int64 format) {
     return format >= 0 && format <= 2;
 }
 
+// the library gets a passphrase as a C string
+static int ssh_key_check_passphrase(const QoreStringNode* passphrase, ExceptionSink* xsink) {
+    return passphrase ? ssh_check_string(ssh_get_string(*passphrase), "SSHKEY-ARG-ERROR", "the passphrase", xsink) : 0;
+}
+
 class SshKeyPriv : public AbstractPrivateData {
 public:
     /** @brief Constructs from an owned ssh_key (takes ownership).
@@ -393,6 +398,7 @@ qclass SshKey [arg=SshKeyPriv* priv; ns=Qore::Ssh; dom=FILESYSTEM; flags=final];
 /** @param path the file path to the private key
     @param passphrase an optional passphrase to decrypt the key
 
+    @throw SSHKEY-ARG-ERROR the passphrase has a zero byte
     @throw SSHKEY-IMPORT-ERROR could not import the private key from the given file
 
     @par Example:
@@ -401,6 +407,9 @@ SshKey key("/home/user/.ssh/id_ed25519");
     @endcode
 */
 SshKey::constructor(string path, *string passphrase) [flags=NAMED_ARGS] {
+    if (ssh_key_check_passphrase(passphrase, xsink)) {
+        return;
+    }
     if (ssh_key_check_fs_access(path->c_str(), QSEC_READ, xsink)) {
         return;
     }
@@ -531,6 +540,7 @@ static SshKey SshKey::generate(int key_type, int bits = 0) [flags=NAMED_ARGS] {
 
     @return a new SshKey containing the imported private key
 
+    @throw SSHKEY-ARG-ERROR the passphrase has a zero byte
     @throw SSHKEY-IMPORT-ERROR could not import the private key
 
     @par Example:
@@ -539,6 +549,9 @@ SshKey key = SshKey::readPrivateKeyFile("/home/user/.ssh/id_rsa");
     @endcode
 */
 static SshKey SshKey::readPrivateKeyFile(string path, *string passphrase) [flags=NAMED_ARGS] {
+    if (ssh_key_check_passphrase(passphrase, xsink)) {
+        return QoreValue();
+    }
     if (ssh_key_check_fs_access(path->c_str(), QSEC_READ, xsink)) {
         return QoreValue();
     }
@@ -596,6 +609,7 @@ static SshKey SshKey::readPublicKeyFile(string path) [flags=NAMED_ARGS] {
 
     @return a new SshKey containing the imported private key
 
+    @throw SSHKEY-ARG-ERROR the passphrase has a zero byte
     @throw SSHKEY-IMPORT-ERROR could not import the private key
 
     @par Example:
@@ -604,6 +618,9 @@ SshKey key = SshKey::readPrivateKeyString(pem_string);
     @endcode
 */
 static SshKey SshKey::readPrivateKeyString(string pem, *string passphrase) [flags=NAMED_ARGS] {
+    if (ssh_key_check_passphrase(passphrase, xsink)) {
+        return QoreValue();
+    }
     ssh_key key = nullptr;
     int rc = ssh_pki_import_privkey_base64(pem->c_str(),
         passphrase ? passphrase->c_str() : nullptr,
@@ -753,7 +770,7 @@ string SshKey::getFingerprint(int hash_type = SSH_PUBLICKEY_HASH_SHA256) [flags=
     @param format the output file format (default @c SSH_FILE_FORMAT_DEFAULT;
     also @c SSH_FILE_FORMAT_OPENSSH and @c SSH_FILE_FORMAT_PEM)
 
-    @throw SSHKEY-ARG-ERROR invalid file format
+    @throw SSHKEY-ARG-ERROR invalid file format, or the passphrase has a zero byte
     @throw SSHKEY-EXPORT-ERROR could not write the key (e.g. public-only key, permission denied)
 
     @par Example:
@@ -763,6 +780,9 @@ key.writePrivateKeyFile("/tmp/id_rsa_encrypted", "my-passphrase");
     @endcode
 */
 nothing SshKey::writePrivateKeyFile(string path, *string passphrase, int format = 0) [flags=NAMED_ARGS] {
+    if (ssh_key_check_passphrase(passphrase, xsink)) {
+        return QoreValue();
+    }
     if (!ssh_file_format_valid(format)) {
         xsink->raiseException("SSHKEY-ARG-ERROR",
             "invalid file format %d; use SSH_FILE_FORMAT_DEFAULT (0), "
@@ -795,7 +815,7 @@ nothing SshKey::writePublicKeyFile(string path) [flags=NAMED_ARGS] {
 
     @return the private key as a PEM-formatted string
 
-    @throw SSHKEY-ARG-ERROR invalid file format
+    @throw SSHKEY-ARG-ERROR invalid file format, or the passphrase has a zero byte
     @throw SSHKEY-EXPORT-ERROR could not export the key (e.g. public-only key)
 
     @par Example:
@@ -804,6 +824,9 @@ string pem = key.getPrivateKeyString();
     @endcode
 */
 string SshKey::getPrivateKeyString(*string passphrase, int format = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    if (ssh_key_check_passphrase(passphrase, xsink)) {
+        return QoreValue();
+    }
     if (!ssh_file_format_valid(format)) {
         xsink->raiseException("SSHKEY-ARG-ERROR",
             "invalid file format %d; use SSH_FILE_FORMAT_DEFAULT (0), "
