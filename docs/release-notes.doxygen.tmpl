@@ -14,6 +14,8 @@
     - with \c move, both functions accept only a regular file as the source, and code in a sandbox needs the right to
       delete it
     - a factory result with a \c read_only key without a value keeps the value of the login decision
+    - @ref Qore::Ssh::SshKey "SshKey" refuses a passphrase or a path that has a zero byte with an \c SSHKEY-ARG-ERROR
+      exception
 
     @section sshv100 Ssh Module Version 1.0.0
     - initial release

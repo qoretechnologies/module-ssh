@@ -158,6 +158,9 @@ class SftpSessionLinksTest inherits QUnit::Test {
     }
 
     testSearchOnly() {
+        if (!geteuid()) {
+            testSkip("root can read every directory, so the modes set here have no effect");
+        }
         # the names in the directory above cannot be read, and those below the root directory cannot either
         string above = tmp.path + "/above";
         string base = above + "/root";
