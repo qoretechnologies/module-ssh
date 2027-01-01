@@ -254,6 +254,42 @@ class SftpServerLimitsTest inherits QUnit::Test {
         rmdir(dir);
         symlink(tmp.path + "/data2", dir);
         getRefusal(sub () { peer.dispatch(); });
+
+        # the directory changes after the start of the SFTP session: it can be used before, and not afterwards
+        unlink(dir);
+        mkdir(dir);
+        SftpPeer other(tmp.path, {"root_dir": root}, {"mode": "enabled", "root_dir": dir}, NOTHING, "cd /\n");
+        on_exit other.close();
+        SftpSession sftp = other.open();
+        string source = tmp.path + "/source";
+        code publish = sub () {
+            File f();
+            f.open(source, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("data");
+            f.close();
+            sftp.applyTransferInfo(<SftpTransferInfo>{
+                "operation": "upload",
+                "path": "/file",
+                "final_path": dir + "/file",
+                "atomic_publish": False,
+                "completed": False,
+            });
+            sftp.publishLocalFile(source);
+        };
+        publish();
+        assertTrue(is_file(dir + "/file"));
+        unlink(dir + "/file");
+        rmdir(dir);
+        symlink(tmp.path + "/data2", dir);
+        assertThrows("SFTPSESSION-FILESYSTEM-ERROR", publish);
+        assertFalse(is_file(tmp.path + "/data2/file"));
+        assertNeq(0, other.serve(sftp));
+        assertRegex("No such file", other.getErrors());
+
+        # a directory that is removed is not made again
+        unlink(dir);
+        assertThrows("SFTPSESSION-FILESYSTEM-ERROR", publish);
+        assertFalse(is_dir(dir));
     }
 
     testStat() {

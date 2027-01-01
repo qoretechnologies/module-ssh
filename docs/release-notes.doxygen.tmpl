@@ -7,6 +7,12 @@
     - the root directory and the read-only setting of the server (\c sftp_config) apply to every SFTP session; a login
       decision or factory result that asks for more is refused, and so is a server with an empty root directory; see
       @ref sshsftplimits
+    - @ref Qore::Ssh::SftpSession::publishLocalFile() "SftpSession::publishLocalFile()" and
+      @ref Qore::Ssh::SftpSession::retrieveLocalFile() "SftpSession::retrieveLocalFile()" refuse a path
+      below the root directory of the session that has a link, also if the program of the server gives the path and the
+      target of the link is inside; a path outside the root directory is used as before
+    - with \c move, both functions accept only a regular file as the source, and code in a sandbox needs the right to
+      delete it
     - a factory result with a \c read_only key without a value keeps the value of the login decision
 
     @section sshv100 Ssh Module Version 1.0.0

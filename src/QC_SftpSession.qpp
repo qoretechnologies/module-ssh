@@ -23,6 +23,7 @@
 
 #include "ssh-module.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <climits>
@@ -161,14 +162,289 @@ static int ssh_sftp_ensure_parent_dirs(const std::string& path, ExceptionSink* x
     return 0;
 }
 
-static int ssh_sftp_copy_file(const std::string& source_path, const std::string& target_path, ExceptionSink* xsink,
-        bool exclusive = false) {
-    if (ssh_sftp_check_fs_access(source_path, QSEC_READ, xsink)
-            || ssh_sftp_check_fs_access(target_path, QSEC_WRITE, xsink)) {
+#ifdef O_PATH
+#define SSH_OPEN_DIRECTORY (O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#else
+#define SSH_OPEN_DIRECTORY (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#endif
+
+//! A local file of a transfer
+/** A file below the root directory of the session is used through the directory that holds it: the root directory is
+    resolved once and opened, and each directory below it is opened in the one before it without following a link, so
+    that a link that is there or appears later is not followed.  Any other file is used by its path.
+*/
+class SshLocalFile {
+public:
+    //! the path as given, for messages
+    const std::string path;
+
+    explicit SshLocalFile(const std::string& path) : path(path), policy_path(path), name(path) {
+    }
+
+    ~SshLocalFile() {
+        if (dir_fd >= 0) {
+            ::close(dir_fd);
+        }
+    }
+
+    SshLocalFile(const SshLocalFile&) = delete;
+    SshLocalFile& operator=(const SshLocalFile&) = delete;
+
+    //! finds the file below the root directory of the session; nothing below the root directory is opened
+    /** @param root the root directory of the session; empty: the file is used by its path
+        @param root_is_real the server has checked the root directory, which had no links: one that has a link now is
+        refused
+        @param what the function for messages
+        @param create create the root directory if it does not exist
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    int setRoot(const std::string& root, bool root_is_real, const char* what, bool create, ExceptionSink* xsink) {
+        function = what;
+        if (root.empty()) {
+            return 0;
+        }
+        std::string base = root;
+        while (base.size() > 1 && base.back() == '/') {
+            base.pop_back();
+        }
+        std::string rest;
+        bool found = path[0] == base[0] && ssh_path_is_within(base, path);
+        if (found) {
+            rest = path.substr(base.size());
+        }
+
+        struct stat root_stat;
+        if (::stat(base.c_str(), &root_stat)) {
+            const int err = errno;
+            if (!found) {
+                // no file is below a directory that does not exist
+                if (err == ENOENT || err == ENOTDIR) {
+                    return 0;
+                }
+                return raiseErrno(err, "cannot use the root directory of the session", xsink);
+            }
+            // a directory that the server has checked existed then: it is not made again
+            if (err != ENOENT || !create || root_is_real) {
+                return raiseErrno(err, "cannot use the root directory of the session", xsink);
+            }
+            if (ssh_sftp_ensure_parent_dirs(base + "/file", xsink)) {
+                return -1;
+            }
+        } else if (!found) {
+            // the same directory can have another path, for example through a link above it
+            size_t end = 0;
+            while (!found && end < path.size()) {
+                end = path.find('/', end + 1);
+                if (end == std::string::npos) {
+                    end = path.size();
+                }
+                struct stat st;
+                if (!::stat(path.substr(0, end).c_str(), &st) && st.st_dev == root_stat.st_dev
+                        && st.st_ino == root_stat.st_ino) {
+                    found = true;
+                    rest = path.substr(end);
+                }
+            }
+            if (!found) {
+                // a file that the program of the server names outside the root directory
+                return 0;
+            }
+        }
+
+        // the root directory is resolved once
+        char buf[PATH_MAX];
+        if (!::realpath(base.c_str(), buf)) {
+            return raiseErrno(errno, "cannot use the root directory of the session", xsink);
+        }
+        real_root = buf;
+        if (root_is_real && real_root != base) {
+            return raiseOutside(xsink);
+        }
+        size_t pos = 0;
+        while (pos < rest.size()) {
+            size_t end = rest.find('/', pos);
+            if (end == std::string::npos) {
+                end = rest.size();
+            }
+            const std::string part = rest.substr(pos, end - pos);
+            pos = end + 1;
+            if (part.empty() || part == ".") {
+                continue;
+            }
+            if (part == "..") {
+                return raiseOutside(xsink);
+            }
+            parts.push_back(part);
+        }
+        if (parts.empty() || rest.back() == '/') {
+            xsink->raiseException("SFTPSESSION-FILESYSTEM-ERROR", "%s: the path does not name a file below the root "
+                "directory of the session", function);
+            return -1;
+        }
+        below_root = true;
+        policy_path = real_root == "/" ? std::string() : real_root;
+        for (const auto& i : parts) {
+            policy_path += '/' + i;
+        }
+        name = parts.back();
+        return 0;
+    }
+
+    //! opens the directory of a file below the root directory, or prepares the directories of another path
+    /** @return 0 for OK, -1 if an exception was raised
+    */
+    int open(bool create_parents, ExceptionSink* xsink) {
+        if (!below_root) {
+            return create_parents ? ssh_sftp_ensure_parent_dirs(path, xsink) : 0;
+        }
+        assert(dir_fd == AT_FDCWD);
+        if (create_parents
+                && ssh_sftp_check_fs_access(policy_path.substr(0, std::max<size_t>(policy_path.rfind('/'), 1)),
+                    QSEC_WRITE, xsink)) {
+            return -1;
+        }
+        int fd = ::open(real_root.c_str(), SSH_OPEN_DIRECTORY);
+        if (fd < 0) {
+            return raiseErrno(errno, "cannot open the root directory of the session", xsink);
+        }
+        dir_fd = fd;
+        std::string current = real_root == "/" ? std::string() : real_root;
+        for (size_t i = 0; i + 1 < parts.size(); ++i) {
+            const char* part = parts[i].c_str();
+            current += '/' + parts[i];
+            fd = ::openat(dir_fd, part, SSH_OPEN_DIRECTORY);
+            if (fd < 0 && errno == ENOENT && create_parents) {
+                if (ssh_sftp_check_fs_access(current, QSEC_CREATE, xsink)) {
+                    return -1;
+                }
+                if (::mkdirat(dir_fd, part, 0700) && errno != EEXIST) {
+                    return raiseErrno(errno, "cannot create a parent directory", xsink);
+                }
+                fd = ::openat(dir_fd, part, SSH_OPEN_DIRECTORY);
+            }
+            if (fd < 0) {
+                const int err = errno;
+                return isLink(part) ? raiseOutside(xsink) : raiseErrno(err, "cannot open a parent directory", xsink);
+            }
+            ::close(dir_fd);
+            dir_fd = fd;
+        }
+        return 0;
+    }
+
+    //! uses a private directory that has been made for this file, in the directory of the file
+    /** the file becomes \a file_name in the directory \a name
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    int enterDirectory(const char* file_name, ExceptionSink* xsink) {
+        policy_path += '/';
+        policy_path += file_name;
+        if (!below_root) {
+            name += '/';
+            name += file_name;
+            return 0;
+        }
+        const int fd = ::openat(dir_fd, name.c_str(), SSH_OPEN_DIRECTORY);
+        if (fd < 0) {
+            return raiseErrno(errno, "cannot open the temporary directory", xsink);
+        }
+        ::close(dir_fd);
+        dir_fd = fd;
+        name = file_name;
+        return 0;
+    }
+
+    //! opens the same directory for another file in it
+    int openSibling(SshLocalFile& file, ExceptionSink* xsink) const {
+        if (below_root != file.below_root) {
+            // the root directory was replaced while the files were looked up
+            return raiseOutside(xsink);
+        }
+        if (!below_root) {
+            return 0;
+        }
+        file.dir_fd = ::openat(dir_fd, ".", SSH_OPEN_DIRECTORY);
+        if (file.dir_fd < 0) {
+            file.dir_fd = AT_FDCWD;
+            return raiseErrno(errno, "cannot open the directory of the file", xsink);
+        }
+        return 0;
+    }
+
+    //! refuses a file below the root directory that is a link
+    int checkLink(ExceptionSink* xsink) const {
+        return below_root && isLink(name.c_str()) ? raiseOutside(xsink) : 0;
+    }
+
+    int checkAccess(int mode, ExceptionSink* xsink) const {
+        return ssh_sftp_check_fs_access(policy_path, mode, xsink);
+    }
+
+    //! opens the file; the last name of a path below the root directory is not followed if it is a link
+    int openFile(int flags) const {
+        return ::openat(dir_fd, name.c_str(), flags | O_CLOEXEC | (below_root ? O_NOFOLLOW : 0), 0600);
+    }
+
+    int lstat(struct stat& st) const {
+        return ::fstatat(dir_fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW);
+    }
+
+    int makeDirectory() const {
+        return ::mkdirat(dir_fd, name.c_str(), 0700);
+    }
+
+    int removeDirectory() const {
+        return ::unlinkat(dir_fd, name.c_str(), AT_REMOVEDIR);
+    }
+
+    int remove() const {
+        return ::unlinkat(dir_fd, name.c_str(), 0);
+    }
+
+    int renameTo(const SshLocalFile& target) const {
+        return ::renameat(dir_fd, name.c_str(), target.dir_fd, target.name.c_str());
+    }
+
+private:
+    //! the path for the policy; for a file below the root directory it has no links
+    std::string policy_path;
+    //! the name in the directory, or the path if no directory is open
+    std::string name;
+    std::string real_root;
+    std::vector<std::string> parts;
+    const char* function = "";
+    int dir_fd = AT_FDCWD;
+    bool below_root = false;
+
+    bool isLink(const char* file_name) const {
+        struct stat st;
+        return !::fstatat(dir_fd, file_name, &st, AT_SYMLINK_NOFOLLOW) && S_ISLNK(st.st_mode);
+    }
+
+    int raiseOutside(ExceptionSink* xsink) const {
+        xsink->raiseException("SFTPSESSION-FILESYSTEM-ERROR", "%s: the path leaves the root directory of the session or "
+            "has a link below it", function);
         return -1;
     }
 
-    int in_fd = ::open(source_path.c_str(), O_RDONLY | (exclusive ? O_NONBLOCK : 0));
+    int raiseErrno(int err, const char* text, ExceptionSink* xsink) const {
+        xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", err, "%s: %s", function, text);
+        return -1;
+    }
+};
+
+static int ssh_sftp_copy_file(const SshLocalFile& source, const SshLocalFile& target, ExceptionSink* xsink,
+        bool exclusive = false) {
+    const std::string& source_path = source.path;
+    const std::string& target_path = target.path;
+    if (source.checkAccess(QSEC_READ, xsink) || target.checkAccess(QSEC_WRITE, xsink)
+            || source.checkLink(xsink) || target.checkLink(xsink)) {
+        return -1;
+    }
+
+    int in_fd = source.openFile(O_RDONLY | (exclusive ? O_NONBLOCK : 0));
     if (in_fd < 0) {
         xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", errno, "cannot open source file '%s' for read",
             source_path.c_str());
@@ -188,7 +464,7 @@ static int ssh_sftp_copy_file(const std::string& source_path, const std::string&
         }
     }
 
-    int out_fd = ::open(target_path.c_str(), O_WRONLY | O_CREAT | (exclusive ? O_EXCL : O_TRUNC), 0600);
+    int out_fd = target.openFile(O_WRONLY | O_CREAT | (exclusive ? O_EXCL : O_TRUNC));
     if (out_fd < 0) {
         xsink->raiseErrnoException(exclusive ? "SFTP-ATOMIC-PUBLISH-ERROR" : "SFTPSESSION-FILESYSTEM-ERROR",
             errno, "cannot open target file '%s' for write",
@@ -201,7 +477,7 @@ static int ssh_sftp_copy_file(const std::string& source_path, const std::string&
             ::close(out_fd);
         }
         if (exclusive && !complete) {
-            ::unlink(target_path.c_str());
+            target.remove();
         }
     });
 
@@ -620,10 +896,11 @@ static bool ssh_sftp_get_real_path(const QoreHashNode* info, const std::string& 
 // models SSH_FXP_LSTAT (the final component is not followed, so only the parent is resolved).
 // A residual realpath()->stat() TOCTOU window remains and is documented; it requires the
 // ability to swap an in-root component between the two syscalls.
+// root_is_real: the server has checked the root directory, which had no links; one that has a link now allows nothing
 static bool ssh_sftp_path_within_root(const std::string& root_dir, const std::string& real_path,
-        bool follow_final) {
+        bool follow_final, bool root_is_real) {
     char canon_root[PATH_MAX];
-    if (!realpath(root_dir.c_str(), canon_root)) {
+    if (!realpath(root_dir.c_str(), canon_root) || (root_is_real && root_dir != canon_root)) {
         return false;
     }
 
@@ -780,6 +1057,14 @@ public:
         std::lock_guard<std::mutex> lock(m);
         return transfer_info ? reinterpret_cast<QoreHashNode*>(hashdeclSftpTransferInfo->doRuntimeCast(transfer_info, xsink))
                              : nullptr;
+    }
+
+    // returns the root directory of this session, or an empty string
+    std::string getRootDir() const {
+        std::lock_guard<std::mutex> lock(m);
+        std::string rv;
+        ssh_sftp_get_hash_string(info, "root_dir", rv);
+        return rv;
     }
 
     // returns true if this session has been configured read-only; "read_only" is opt-in (absent/false => writable)
@@ -2475,7 +2760,8 @@ public:
             // M-4: confine the resolved (symlink-followed) path within the canonical root so a
             // symlinked component cannot leak metadata for files outside the virtual root.
             // the client gets the same answer as for a file that does not exist
-            if (!ssh_sftp_path_within_root(root_dir, real_path, type != SSH_FXP_LSTAT)) {
+            if (!ssh_sftp_path_within_root(root_dir, real_path, type != SSH_FXP_LSTAT,
+                    !sftp_limits.root_dir.empty())) {
                 if (sendStatus(request_id, SSH_FX_NO_SUCH_FILE, strerror(ENOENT), "en", xsink)) {
                     return nullptr;
                 }
@@ -3694,36 +3980,42 @@ public:
             return nullptr;
         }
 
-        int source_access = move ? QSEC_READ | QSEC_WRITE : QSEC_READ;
-        if (atomic_publish && move) {
-            source_access |= QSEC_DELETE;
-        }
-        if (ssh_sftp_check_fs_access(source_path, source_access, xsink)) {
+        const SshLocalFile source(source_path);
+        if (source.checkAccess(move ? QSEC_READ | QSEC_WRITE | QSEC_DELETE : QSEC_READ, xsink)) {
             return nullptr;
         }
-        if (ssh_sftp_check_fs_access(final_path, atomic_publish ? QSEC_WRITE | QSEC_CREATE : QSEC_WRITE, xsink)) {
+        const char* function = "SftpSession::publishLocalFile()";
+        const std::string root = getRootDir();
+        const bool root_is_real = !sftp_limits.root_dir.empty();
+        SshLocalFile target(final_path);
+        if (target.setRoot(root, root_is_real, function, create_parents, xsink)
+                || target.checkAccess(atomic_publish ? QSEC_WRITE | QSEC_CREATE : QSEC_WRITE, xsink)) {
             return nullptr;
         }
-        if (stage_copy && ssh_sftp_check_fs_access(temporary_path, QSEC_WRITE | QSEC_CREATE | QSEC_DELETE, xsink)) {
+        SshLocalFile stage(temporary_path);
+        if (stage_copy && (stage.setRoot(root, root_is_real, function, create_parents, xsink)
+                || stage.checkAccess(QSEC_WRITE | QSEC_CREATE | QSEC_DELETE, xsink))) {
             return nullptr;
         }
 
-        if (create_parents && ssh_sftp_ensure_parent_dirs(final_path, xsink)) {
+        if (target.open(create_parents, xsink)) {
             return nullptr;
         }
 
         if (qore_check_cancel(xsink, "sftp local publish")) {
             return nullptr;
         }
+        // the policy was asked for the path of one file: a directory would move everything below it
+        struct stat source_stat;
+        if (move && (source.lstat(source_stat) || !S_ISREG(source_stat.st_mode))) {
+            xsink->raiseException("SFTP-ATOMIC-PUBLISH-ERROR", "%s requires a regular source file",
+                atomic_publish ? "atomic move" : "a move");
+            return nullptr;
+        }
         if (atomic_publish) {
-            struct stat source_stat;
-            if (move && (::lstat(source_path.c_str(), &source_stat) || !S_ISREG(source_stat.st_mode))) {
-                xsink->raiseException("SFTP-ATOMIC-PUBLISH-ERROR", "atomic move requires a regular source file");
-                return nullptr;
-            }
             // A dangling final symlink could expose the staging name while a copy is still in progress.
             struct stat st;
-            if (!::lstat(final_path.c_str(), &st)) {
+            if (!target.lstat(st)) {
                 if (!S_ISREG(st.st_mode)) {
                     xsink->raiseException("SFTP-ATOMIC-PUBLISH-ERROR", "existing destination must be a regular file");
                     return nullptr;
@@ -3738,7 +4030,10 @@ public:
             }
         }
         if (move) {
-            if (::rename(source_path.c_str(), final_path.c_str())) {
+            if (target.checkLink(xsink)) {
+                return nullptr;
+            }
+            if (source.renameTo(target)) {
                 xsink->raiseErrnoException("SFTP-ATOMIC-PUBLISH-ERROR", errno,
                     "cannot rename local file '%s' to '%s'", source_path.c_str(), final_path.c_str());
                 return nullptr;
@@ -3746,37 +4041,40 @@ public:
         } else if (stage_copy) {
             // A competing rename of a regular file cannot replace this reservation. The payload
             // remains private even on filesystems that fold two different sibling spellings together.
-            const std::string payload_path = temporary_path + "/payload";
-            if (ssh_sftp_check_fs_access(payload_path, QSEC_WRITE | QSEC_CREATE | QSEC_DELETE, xsink)) {
+            SshLocalFile payload(temporary_path);
+            if (payload.setRoot(root, root_is_real, function, create_parents, xsink) || target.openSibling(stage, xsink)
+                    || target.openSibling(payload, xsink)) {
                 return nullptr;
             }
-            if (::mkdir(temporary_path.c_str(), 0700)) {
+            if (stage.makeDirectory()) {
                 xsink->raiseErrnoException("SFTP-ATOMIC-PUBLISH-ERROR", errno,
                     "cannot reserve temporary directory '%s'", temporary_path.c_str());
                 return nullptr;
             }
             ON_BLOCK_EXIT([&]() {
-                ::rmdir(temporary_path.c_str());
+                stage.removeDirectory();
             });
-            if (ssh_sftp_copy_file(source_path, payload_path, xsink, true)) {
+            if (payload.enterDirectory("payload", xsink)
+                    || payload.checkAccess(QSEC_WRITE | QSEC_CREATE | QSEC_DELETE, xsink)
+                    || ssh_sftp_copy_file(source, payload, xsink, true)) {
                 return nullptr;
             }
             bool renamed = false;
             ON_BLOCK_EXIT([&]() {
                 if (!renamed) {
-                    ::unlink(payload_path.c_str());
+                    payload.remove();
                 }
             });
             if (qore_check_cancel(xsink, "sftp atomic publish")) {
                 return nullptr;
             }
-            if (::rename(payload_path.c_str(), final_path.c_str())) {
+            if (payload.renameTo(target)) {
                 xsink->raiseErrnoException("SFTP-ATOMIC-PUBLISH-ERROR", errno,
                     "cannot rename staged file into '%s'", final_path.c_str());
                 return nullptr;
             }
             renamed = true;
-        } else if (ssh_sftp_copy_file(source_path, final_path, xsink)) {
+        } else if (ssh_sftp_copy_file(source, target, xsink)) {
             return nullptr;
         }
 
@@ -3831,22 +4129,37 @@ public:
             return nullptr;
         }
 
-        if (ssh_sftp_check_fs_access(source_path, move ? QSEC_READ | QSEC_WRITE : QSEC_READ, xsink)
-                || ssh_sftp_check_fs_access(target_path, QSEC_WRITE, xsink)) {
-            return nullptr;
-        }
-
-        if (create_parents && ssh_sftp_ensure_parent_dirs(target_path, xsink)) {
+        SshLocalFile source(source_path);
+        SshLocalFile target(target_path);
+        if (source.setRoot(getRootDir(), !sftp_limits.root_dir.empty(), "SftpSession::retrieveLocalFile()", false,
+                    xsink)
+                || source.checkAccess(move ? QSEC_READ | QSEC_WRITE | QSEC_DELETE : QSEC_READ, xsink)
+                || target.checkAccess(QSEC_WRITE, xsink)
+                || source.open(false, xsink) || target.open(create_parents, xsink)) {
             return nullptr;
         }
 
         if (move) {
-            if (::rename(source_path.c_str(), target_path.c_str())) {
+            if (source.checkLink(xsink)) {
+                return nullptr;
+            }
+            // as in publishLocalFile(): the policy was asked for the path of one file
+            struct stat st;
+            if (source.lstat(st)) {
+                xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", errno, "cannot inspect planned file '%s'",
+                    source_path.c_str());
+                return nullptr;
+            }
+            if (!S_ISREG(st.st_mode)) {
+                xsink->raiseException("SFTPSESSION-FILESYSTEM-ERROR", "a move requires a regular source file");
+                return nullptr;
+            }
+            if (source.renameTo(target)) {
                 xsink->raiseErrnoException("SFTPSESSION-FILESYSTEM-ERROR", errno,
                     "cannot rename retrieved file '%s' to local path '%s'", source_path.c_str(), target_path.c_str());
                 return nullptr;
             }
-        } else if (ssh_sftp_copy_file(source_path, target_path, xsink)) {
+        } else if (ssh_sftp_copy_file(source, target, xsink)) {
             return nullptr;
         }
 
@@ -4780,10 +5093,20 @@ hash<SftpOperationResult> SftpSession::retrieveToLocalFile(hash<SftpOpenRequest>
     the destination and removes the reservation.
     An atomic move renames the source directly and requires the same filesystem.
 
-    @throw SFTP-ATOMIC-PUBLISH-ERROR staging is unsuitable or the commit rename failed
+    If the session has a root directory, a destination below it is used through the directories that hold it: a link
+    below the root directory is not followed, and is refused also if its target is inside.  The root directory itself
+    can be a link.  The answer to a STAT request of the client is different, as it changes nothing: a session without
+    a backend follows a link whose target is inside the root directory, and answers "no such file" for any other.
+
+    @throw SFTPSESSION-FILESYSTEM-ERROR a directory or file cannot be used, or the destination leaves the root
+    directory of the session or has a link below it
+
+    @throw SFTP-ATOMIC-PUBLISH-ERROR staging is unsuitable, the source of a move is not a regular file, or the commit
+    rename failed
 
     @param source_path the local staged file to publish
-    @param move if set to <tt>True</tt>, renames the source instead of copying it
+    @param move if set to <tt>True</tt>, renames the source instead of copying it; the source must be a regular file,
+    and code in a sandbox needs the right to delete it
     @param create_parents if set to <tt>True</tt>, creates parent directories as needed
     @return the updated <tt>SftpTransferInfo</tt> with @c completed set to <tt>True</tt>
 
@@ -4802,8 +5125,17 @@ hash<SftpTransferInfo> SftpSession::publishLocalFile(string source_path, bool mo
     file to a local destination path. This is intended for controlled outbound
     retrieval or claim-style handoff workflows.
 
+    If the session has a root directory, a planned file below it is used through the directories that hold it: a link
+    below the root directory is not followed, and is refused also if its target is inside.  The root directory itself
+    can be a link.  The answer to a STAT request of the client is different, as it changes nothing: a session without
+    a backend follows a link whose target is inside the root directory, and answers "no such file" for any other.
+
+    @throw SFTPSESSION-FILESYSTEM-ERROR a directory or file cannot be used, or the planned file leaves the root
+    directory of the session or has a link below it
+
     @param target_path the local destination path
-    @param move if set to <tt>True</tt>, renames the source into place instead of copying it
+    @param move if set to <tt>True</tt>, renames the source into place instead of copying it; the planned file must be
+    a regular file, and code in a sandbox needs the right to delete it
     @param create_parents if set to <tt>True</tt>, creates parent directories as needed
     @return the updated <tt>SftpTransferInfo</tt> with @c completed set to <tt>True</tt>
 
