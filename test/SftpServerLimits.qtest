@@ -127,6 +127,16 @@ class SftpServerLimitsTest inherits QUnit::Test {
             assertFalse(decision.allowed, sprintf("%y", paths));
             assertNothing(decision.transfer_info.final_path, sprintf("%y", paths));
         }
+        foreach bool read_only in ((False, True)) {
+            info.read_only = read_only;
+            foreach string operation in (("upload\0", "delete\0 or not", "\0")) {
+                hash<SftpTransferRequest> request = <SftpTransferRequest>{
+                    "session_info": info, "operation": operation, "path": "/file",
+                };
+                assertThrows("SSHSERVER-SFTP-ERROR", "\"operation\" .* must not have a zero byte",
+                    \peer.server.evaluateSftpTransferRequest(), (sftp, request), sprintf("%y", operation));
+            }
+        }
     }
 
     testLogin() {

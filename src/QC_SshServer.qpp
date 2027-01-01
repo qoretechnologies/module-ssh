@@ -2469,7 +2469,11 @@ public:
             return nullptr;
         }
 
-        std::string operation = operation_node->c_str();
+        // a name that is not known is no write operation, so one with a zero byte is refused
+        std::string operation = ssh_get_string(**operation_node);
+        if (ssh_check_string(operation, "SSHSERVER-SFTP-ERROR", "the \"operation\" of a transfer request", xsink)) {
+            return nullptr;
+        }
         std::string path = ssh_get_string(**path_node);
         bool write_operation = ssh_sftp_operation_is_write(operation);
         bool read_only = session_info->getKeyValue("read_only").getAsBool();
@@ -3407,6 +3411,8 @@ printf("accepted %y:%d on %y\n", info.remote_address, info.remote_port, info.lis
     @param sftp the live authenticated SFTP session
     @param request the typed transfer request to evaluate
     @return the final typed <tt>SftpTransferDecision</tt>
+
+    @throw SSHSERVER-SFTP-ERROR the request has no operation or path, or the operation has a zero byte
  */
 hash<SftpTransferDecision> SshServer::evaluateSftpTransferRequest(SftpSession sftp,
         hash<SftpTransferRequest> request) [flags=NAMED_ARGS] {
